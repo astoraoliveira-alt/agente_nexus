@@ -823,8 +823,8 @@ async deleteCampaign(id: string): Promise<void> {
             return null;
         }
 
-        // FORCE PRIMARY: ignore replica for dashboard stats to avoid sync lag 404s
-        const client = supabase;
+        // Usa Read Replica para isolar o Dashboard dos disparos em massa no banco primário
+        const client = supabaseReader;
         const { data, error } = await client.rpc('get_campaign_dashboard_stats', {
             p_campaign_id: campaignId === "" ? null : campaignId,
             p_tenant_id: campaignId === "" ? tenantId : null,
@@ -878,7 +878,7 @@ async deleteCampaign(id: string): Promise<void> {
             rpcArgs.p_agent_id = agentId;
         }
 
-        const { data, error } = await supabase.rpc('get_all_campaigns_metrics_v2', rpcArgs);
+        const { data, error } = await supabaseReader.rpc('get_all_campaigns_metrics_v2', rpcArgs);
 
         if (error) {
             if (error.code === '57014') {
@@ -1974,7 +1974,7 @@ async deleteCampaign(id: string): Promise<void> {
                 p_agent_id: agentId && agentId !== 'all' ? agentId : null
             };
 
-            const { data, error } = await supabase.rpc('get_credit_campaign_funnel_stats', rpcArgs);
+            const { data, error } = await supabaseReader.rpc('get_credit_campaign_funnel_stats', rpcArgs);
             if (!error && Array.isArray(data)) {
                 return data.map((row: any) => ({
                     campaignId: row.campaign_id,

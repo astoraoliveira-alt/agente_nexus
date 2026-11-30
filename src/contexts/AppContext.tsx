@@ -676,8 +676,18 @@ export function AppProvider({ children }: { children: ReactNode }) {
       }
     };
 
+    let tickCount = 0;
+    const scheduledPoll = () => {
+      if (typeof document !== 'undefined' && document.hidden) return;
+      const inConversations = typeof window !== 'undefined' && window.location.pathname.startsWith('/conversations');
+      tickCount += 1;
+      // Em /conversations mantém polling de 5s; nas demais telas (ex.: Dashboard) reduz para 15s (Realtime segue ativo)
+      if (!inConversations && tickCount % 3 !== 0) return;
+      pollMyConversations();
+    };
+
     pollMyConversations();
-    const interval = setInterval(pollMyConversations, 5000);
+    const interval = setInterval(scheduledPoll, 5000);
     return () => clearInterval(interval);
   }, [currentTenant?.id, currentUser?.id, refreshSalesCockpitAwaitingCount]);
 

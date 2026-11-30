@@ -677,12 +677,20 @@ export const coreService = {
         const leadFiservStatusMap = new Map<string, string>();
         if (userIdentifiers.length > 0) {
             const allVariants = Array.from(new Set(userIdentifiers.flatMap(id => this.getPhoneVariants(id))));
-            for (let i = 0; i < allVariants.length; i += 100) {
-                const { data: leadRows } = await supabase
-                    .from('agent_leads')
-                    .select('whatsapp, metadata')
-                    .eq('tenant_id', tenantId)
-                    .in('whatsapp', allVariants.slice(i, i + 100));
+            const chunks: string[][] = [];
+            for (let i = 0; i < allVariants.length; i += 200) {
+                chunks.push(allVariants.slice(i, i + 200));
+            }
+            const chunkResults = await Promise.all(
+                chunks.map(chunk =>
+                    supabaseReader
+                        .from('agent_leads')
+                        .select('whatsapp, metadata')
+                        .eq('tenant_id', tenantId)
+                        .in('whatsapp', chunk)
+                )
+            );
+            for (const { data: leadRows } of chunkResults) {
                 for (const lr of (leadRows || []) as any[]) {
                     const fs = String(lr?.metadata?.fiserv_status || '').toLowerCase().trim();
                     if (!fs) continue;
@@ -868,12 +876,20 @@ export const coreService = {
         const leadFiservStatusMap = new Map<string, string>();
         if (userIdentifiers.length > 0) {
             const allVariants = Array.from(new Set(userIdentifiers.flatMap(id => this.getPhoneVariants(id))));
-            for (let i = 0; i < allVariants.length; i += 100) {
-                const { data: leadRows } = await supabase
-                    .from('agent_leads')
-                    .select('whatsapp, metadata')
-                    .eq('tenant_id', tenantId)
-                    .in('whatsapp', allVariants.slice(i, i + 100));
+            const chunks: string[][] = [];
+            for (let i = 0; i < allVariants.length; i += 200) {
+                chunks.push(allVariants.slice(i, i + 200));
+            }
+            const chunkResults = await Promise.all(
+                chunks.map(chunk =>
+                    supabaseReader
+                        .from('agent_leads')
+                        .select('whatsapp, metadata')
+                        .eq('tenant_id', tenantId)
+                        .in('whatsapp', chunk)
+                )
+            );
+            for (const { data: leadRows } of chunkResults) {
                 for (const lr of (leadRows || []) as any[]) {
                     const fs = String(lr?.metadata?.fiserv_status || '').toLowerCase().trim();
                     if (!fs) continue;

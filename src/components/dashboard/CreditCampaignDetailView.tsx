@@ -46,7 +46,7 @@ import { CreditCampaignFunnelStat, Agent, Campaign, Message } from '@/lib/types'
 import { format } from 'date-fns';
 import { ptBR } from 'date-fns/locale';
 import { WhatsAppView } from '@/components/conversations/WhatsAppView';
-import { supabase } from '@/lib/supabase';
+import { supabase, supabaseReader } from '@/lib/supabase';
 
 interface LeadDetailRow {
   id: string;
@@ -137,15 +137,15 @@ export function CreditCampaignDetailView({
       setCampaigns(campaignsList || []);
       setAgents(agentsList || []);
 
-      // 2. Carregar filas enriquecidas e relacionar com agent_leads e handoff_requests
+      // 2. Carregar filas enriquecidas e relacionar com agent_leads e handoff_requests (Read Replica)
       const [enrichedQueue, agentLeadsRes, handoffRes] = await Promise.all([
         api.getEnrichedOutboundQueue(currentTenant.id, campaignId as any),
-        supabase
+        supabaseReader
           .from('agent_leads')
           .select('id, whatsapp, identifier, name, status, metadata, created_at')
           .eq('tenant_id', currentTenant.id)
           .eq('campaign_id', campaignId),
-        supabase
+        supabaseReader
           .from('handoff_requests')
           .select('id, status, conversation_id, metadata')
           .eq('tenant_id', currentTenant.id)
