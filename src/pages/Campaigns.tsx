@@ -292,7 +292,7 @@ export default function Campaigns() {
     const getLatestCampaignDefaults = (latest: Campaign | null, currentAgents: Agent[] = agents) => {
         const defaultAgent = currentAgents.find(a => a.name.includes('Novo'))?.id || currentAgents.find(a => a.status === 'active')?.id || (currentAgents.length > 0 ? currentAgents[0].id : "");
         const dynamicTemplateId = latest?.metadata?.template_id?.trim() || "72f33173-79cc-47cc-8a7c-eba3e20df9d3";
-        const dynamicImageUrl = latest?.metadata?.zenvia_image_url?.trim() || "https://chat.zenvia.com/storage/folders/a1af1ec136a1e60cf8cb8fa102edd9d872805851206df67904e5ed0cf7043296/files/63656eb2ca6d6daf9ec20aca6bb4ddda82c7e86bd24cdf6349d7f0bced2c9bce.bin";
+        const dynamicImageUrl = latest?.metadata?.zenvia_image_url?.trim() || "https://image.mktticket.com.br/lib/fe8e13727663077a71/m/1/a7c6b4e9-a77d-4d2b-ad4e-960e98c2c275.png";
         const dynamicCtaLink = latest?.metadata?.zenvia_cta_link?.trim() || "";
         const dynamicAgentId = latest?.agentId || defaultAgent;
         const dynamicInitialMessage = latest?.initialMessage || defaultInitialMessage;
@@ -343,7 +343,7 @@ export default function Campaigns() {
         endTime: "18:00",
         initialMessage: defaultInitialMessage,
         templateId: "72f33173-79cc-47cc-8a7c-eba3e20df9d3",
-        zenviaImageUrl: "https://chat.zenvia.com/storage/folders/a1af1ec136a1e60cf8cb8fa102edd9d872805851206df67904e5ed0cf7043296/files/63656eb2ca6d6daf9ec20aca6bb4ddda82c7e86bd24cdf6349d7f0bced2c9bce.bin",
+        zenviaImageUrl: "https://image.mktticket.com.br/lib/fe8e13727663077a71/m/1/a7c6b4e9-a77d-4d2b-ad4e-960e98c2c275.png",
         zenviaCtaLink: "",
         campaignType: "standard" as "standard" | "pre_approved",
         successCriteria: ['LINK_SENT'] as string[],
@@ -516,7 +516,7 @@ export default function Campaigns() {
                 initialMessage: templateText,
                 reengagementMessage: prev.reengagementMessage || templateText,
                 reengagementTemplateId: prev.reengagementTemplateId || cleanId,
-                zenviaImageUrl: "https://chat.zenvia.com/storage/folders/a1af1ec136a1e60cf8cb8fa102edd9d872805851206df67904e5ed0cf7043296/files/63656eb2ca6d6daf9ec20aca6bb4ddda82c7e86bd24cdf6349d7f0bced2c9bce.bin"
+                zenviaImageUrl: "https://image.mktticket.com.br/lib/fe8e13727663077a71/m/1/a7c6b4e9-a77d-4d2b-ad4e-960e98c2c275.png"
             }));
             return;
         }
