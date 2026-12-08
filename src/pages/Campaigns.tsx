@@ -547,6 +547,33 @@ export default function Campaigns() {
             return;
         }
 
+        if (cleanId === "cd5b878d-251c-498f-8635-a930d725b4b7") {
+            const templateText = "Já estamos no fim do ano, e sua operação pode precisar de *mais estoque, equipe reforçada e caixa para aproveitar cada venda.* \n\nCom o crédito Ticket & Fiserv, você conta com:\n✅ Taxas a partir de 1,98% a.m. \n✅ Crédito de R$ 10 mil a R$ 500 mil\n✅ Liberação em até 24h\n✅ Recebíveis Ticket como garantia \n\nE você começa a *pagar apenas 2 meses após a contratação.*\n\nContrate de forma simples e prática e impulsione seu negócio na época mais movimentada do ano.\n\n📲 Simule agora seu crédito";
+            const templateImg = "https://chat.zenvia.com/storage/folders/237d0bcafef4bdcfb54b3282ac6989dbb8add67d01878ce539265c876e146371/files/160ea229f813ae3872981eb746177ceb10219bc330969d0379e0a656639cc968.bin";
+            setTemplateValidation({
+                isValidating: false,
+                isValid: true,
+                status: 'APPROVED',
+                message: 'Template homologado na Meta WhatsApp (Fiserv Final de Ano - IA)',
+                details: {
+                    name: "Fiserv Final de Ano - IA",
+                    category: "MARKETING",
+                    text: templateText,
+                    buttons: [
+                        { text: "Quero simular!" }
+                    ]
+                }
+            });
+            setNewCampaign(prev => ({
+                ...prev,
+                initialMessage: templateText,
+                reengagementMessage: prev.reengagementMessage || templateText,
+                reengagementTemplateId: prev.reengagementTemplateId || cleanId,
+                zenviaImageUrl: templateImg
+            }));
+            return;
+        }
+
         if (cleanId === "7376be0b-88e1-482b-b017-234aa8992d03") {
             setTemplateValidation({
                 isValidating: false,
