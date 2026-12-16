@@ -1,0 +1,129 @@
+{
+  "name": "Agendador - Reaquecimento Automático (Diário + Super Sexta)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 10 * * 1-5"
+            },
+            {
+              "field": "cronExpression",
+              "expression": "30 14 * * 1-5"
+            },
+            {
+              "field": "cronExpression",
+              "expression": "30 18 * * 1-4"
+            }
+          ]
+        }
+      },
+      "id": "b1f2c3d4-1000-4000-8000-000000000001",
+      "name": "Trigger Diário (10h, 14h30, 18h30 Seg-Qui)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -320,
+        -120
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT public.run_daily_reheating_routine('d290f1ee-6c54-4b01-90e6-d701748f0851'::uuid, 'daily') AS result;",
+        "options": {}
+      },
+      "id": "b1f2c3d4-1000-4000-8000-000000000002",
+      "name": "Executar Reaquecimento Diário",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        -120
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "hEoMVTIOCtnU81ch",
+          "name": "Postgres account - Agentes IA supabase - west"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "30 18 * * 5"
+            }
+          ]
+        }
+      },
+      "id": "b1f2c3d4-1000-4000-8000-000000000003",
+      "name": "Trigger Super Sexta (18h30 Sex)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -320,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT public.run_daily_reheating_routine('d290f1ee-6c54-4b01-90e6-d701748f0851'::uuid, 'friday_super') AS result;",
+        "options": {}
+      },
+      "id": "b1f2c3d4-1000-4000-8000-000000000004",
+      "name": "Executar Super Reaquecimento Sexta",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        0,
+        140
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "hEoMVTIOCtnU81ch",
+          "name": "Postgres account - Agentes IA supabase - west"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "Trigger Diário (10h, 14h30, 18h30 Seg-Qui)": {
+      "main": [
+        [
+          {
+            "node": "Executar Reaquecimento Diário",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Trigger Super Sexta (18h30 Sex)": {
+      "main": [
+        [
+          {
+            "node": "Executar Super Reaquecimento Sexta",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
