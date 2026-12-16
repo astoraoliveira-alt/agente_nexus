@@ -903,12 +903,37 @@ export default function SalesCockpit() {
                           </div>
                         )}
 
-                        {/* Valor e Parcelas Solicitados */}
-                        <div className="flex items-center justify-between text-[10px] mb-1.5 px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
-                          <span className="text-slate-600 dark:text-slate-400 text-[9px]">Solicitado:</span>
-                          <span className="font-extrabold text-emerald-700 dark:text-emerald-400 text-[11px]">
-                            R$ {Number(lead.requestedAmount || 20000).toLocaleString('pt-BR')} <span className="font-normal text-[9px] text-slate-600 dark:text-slate-400">({lead.requestedInstallments || 12}x)</span>
-                          </span>
+                        {/* Valor Solicitado e Limite Pré-Aprovado */}
+                        <div className="space-y-1 mb-1.5">
+                          <div className="flex items-center justify-between text-[10px] px-1.5 py-0.5 rounded bg-slate-50 dark:bg-slate-900/50 border border-slate-200 dark:border-slate-800">
+                            <span className="text-slate-600 dark:text-slate-400 text-[9px]">Solicitado:</span>
+                            <span className="font-extrabold text-emerald-700 dark:text-emerald-400 text-[11px]">
+                              R$ {Number(lead.requestedAmount || 20000).toLocaleString('pt-BR')} <span className="font-normal text-[9px] text-slate-600 dark:text-slate-400">({lead.requestedInstallments || 12}x)</span>
+                            </span>
+                          </div>
+                          {Number(lead.approvedLimit || 0) > 0 && (
+                            <div className={cn(
+                              "flex items-center justify-between text-[10px] px-1.5 py-0.5 rounded border",
+                              Number(lead.approvedLimit) < 10000
+                                ? "bg-amber-50/80 dark:bg-amber-950/30 border-amber-200 dark:border-amber-800/60"
+                                : "bg-emerald-50/70 dark:bg-emerald-950/30 border-emerald-200 dark:border-emerald-800/60"
+                            )}>
+                              <span className={cn(
+                                "text-[9px] font-medium",
+                                Number(lead.approvedLimit) < 10000
+                                  ? "text-amber-700 dark:text-amber-400"
+                                  : "text-emerald-700 dark:text-emerald-400"
+                              )}>Pré-aprovado:</span>
+                              <span className={cn(
+                                "font-extrabold text-[11px]",
+                                Number(lead.approvedLimit) < 10000
+                                  ? "text-amber-700 dark:text-amber-300"
+                                  : "text-emerald-700 dark:text-emerald-300"
+                              )}>
+                                R$ {Number(lead.approvedLimit).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                              </span>
+                            </div>
+                          )}
                         </div>
 
                         {/* Rodapé do Card: Status Discreto (quando mais de 1 status ou todos) + Tempo de Espera SLA */}
@@ -1237,19 +1262,45 @@ export default function SalesCockpit() {
                       )}
                     </div>
 
-                    {/* Card Unificado: Valor Simulado e Parcelas (uma embaixo da outra sem quebrar) */}
+                    {/* Card Unificado: Pré-Aprovado Fiserv, Valor Simulado e Parcelas */}
                     <div className="p-2.5 rounded-xl bg-card border border-slate-200 dark:border-slate-800 shadow-xs space-y-1.5">
+                      {Number(activeLead.approvedLimit || 0) > 0 && (
+                        <div className="pb-1.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs gap-1">
+                          <div className="flex items-center gap-1 min-w-0">
+                            <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold tracking-tight truncate">Pré-Aprovado:</span>
+                            {Number(activeLead.approvedLimit) < 10000 && (
+                              <Badge variant="outline" className="text-[8px] px-1 py-0 h-3.5 bg-amber-100 text-amber-800 border-amber-300 dark:bg-amber-950/50 dark:text-amber-300 shrink-0">
+                                &lt; R$ 10k
+                              </Badge>
+                            )}
+                          </div>
+                          <span className={cn(
+                            "text-sm font-extrabold shrink-0",
+                            Number(activeLead.approvedLimit) < 10000
+                              ? "text-amber-700 dark:text-amber-400"
+                              : "text-emerald-700 dark:text-emerald-400"
+                          )}>
+                            R$ {Number(activeLead.approvedLimit).toLocaleString('pt-BR', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}
+                          </span>
+                        </div>
+                      )}
                       <div className="flex items-center justify-between text-xs">
-                        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold tracking-tight">Valor Simulado:</span>
+                        <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold tracking-tight">Valor Solicitado:</span>
                         <span className="text-sm font-extrabold text-slate-950 dark:text-white">
                           R$ {Number(activeLead.requestedAmount || 20000).toLocaleString('pt-BR')}
                         </span>
                       </div>
                       <div className="pt-1.5 border-t border-slate-200 dark:border-slate-800 flex items-center justify-between text-xs">
                         <span className="text-[10px] text-slate-500 dark:text-slate-400 uppercase font-bold tracking-tight">Parcelas:</span>
-                        <span className="text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
-                          {activeLead.requestedInstallments || 12}x de R$ {Number(activeLead.monthlyPayment || 1045.82).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
-                        </span>
+                        {Number(activeLead.monthlyPayment || 0) > 0 ? (
+                          <span className="text-sm font-extrabold text-emerald-700 dark:text-emerald-400">
+                            {activeLead.requestedInstallments || 12}x de R$ {Number(activeLead.monthlyPayment).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                          </span>
+                        ) : (
+                          <span className="text-xs font-semibold text-slate-500 dark:text-slate-400">
+                            Sem simulação
+                          </span>
+                        )}
                       </div>
                     </div>
 

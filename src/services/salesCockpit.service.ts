@@ -567,7 +567,7 @@ export const salesCockpitService = {
             monthlyPayment: Number(row.monthly_payment) || 0,
             totalContractAmount: Number(row.total_contract_amount) || 0,
             totalInterestAmount: 0,
-            approvedLimit: 0,
+            approvedLimit: Number(row.approved_limit) || 0,
             revenue: 0,
             loanRequestId: row.loan_request_id
               ? (String(row.loan_request_id).startsWith('#') ? String(row.loan_request_id) : `#FSV-${row.loan_request_id}`)
