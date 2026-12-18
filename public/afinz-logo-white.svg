@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 140 38" fill="none">
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 112 38" fill="none">
   <text x="2" y="29" font-family="Inter, system-ui, -apple-system, sans-serif" font-size="30" font-weight="900" letter-spacing="-1.2" fill="#FFFFFF">afin</text>
-  <!-- Stylized Afinz 'z' with official Cyan (#00B5B8) and Lime (#D4ED00) bars -->
-  <path d="M84 11 H106 V15.5 L92 25 H106 V29.5 H83.5 V25 L97.5 15.5 H84 Z" fill="#00B5B8"/>
-  <rect x="97" y="19.5" width="9.5" height="3.2" rx="1" fill="#D4ED00"/>
+  <!-- Tight stylized Afinz 'z' with official Cyan (#00B5B8) and Lime (#D4ED00) accent -->
+  <path d="M58 12 H78 V16.2 L65.5 24.8 H78 V29 H57.5 V24.8 L70 16.2 H58 Z" fill="#00B5B8"/>
+  <rect x="69.5" y="19.2" width="8.5" height="3" rx="0.8" fill="#D4ED00"/>
 </svg>

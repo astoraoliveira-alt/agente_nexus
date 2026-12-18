@@ -123,6 +123,45 @@ function formatTimeBR(iso: string) {
   }
 }
 
+function formatDecisionStatus(status?: string) {
+  switch (status) {
+    case 'approved':
+      return 'Aprovado';
+    case 'pending':
+      return 'Em análise';
+    case 'denied':
+      return 'Não aprovado';
+    case 'handoff':
+      return 'Atendimento humano';
+    case 'declined_lgpd':
+      return 'Sem autorização LGPD';
+    case 'abandoned':
+      return 'Abandonado (24h)';
+    default:
+      return 'Em andamento';
+  }
+}
+
+function formatProductLabel(product?: string) {
+  if (product === 'private_label') return 'Cartão da Loja';
+  if (product === 'open_credit') return 'Cartão de Crédito';
+  return '—';
+}
+
+function formatIncomeLabel(bracket?: string) {
+  if (bracket === 'ate_1500') return 'Até R$ 1.500';
+  if (bracket === '1501_3000') return 'R$ 1.501 a R$ 3.000';
+  if (bracket === 'acima_3000') return 'Acima de R$ 3.000';
+  return bracket || '—';
+}
+
+function formatSessionStatusLabel(status?: string) {
+  if (status === 'completed') return 'Atendimento concluído';
+  if (status === 'handoff') return 'Encaminhado para atendente';
+  if (status === 'declined_lgpd') return 'Encerrado sem consulta';
+  return 'Atendimento encerrado';
+}
+
 export default function CardJourneyPrototype() {
   const { currentTenant, canSwitchTenants } = useApp();
 
@@ -254,7 +293,7 @@ export default function CardJourneyPrototype() {
       setActivePrompt(data.active_prompt || null);
       setLeadSnapshot(data.lead_snapshot || null);
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Erro ao iniciar simulação no backend.');
+      setErrorBanner(err?.message || 'Não foi possível iniciar a simulação. Tente novamente.');
     } finally {
       setBusy(false);
     }
@@ -299,7 +338,7 @@ export default function CardJourneyPrototype() {
       setActivePrompt(data.active_prompt || null);
       setLeadSnapshot(data.lead_snapshot || null);
     } catch (err: any) {
-      setErrorBanner(err?.message || 'Erro ao comunicar com o journey-engine.');
+      setErrorBanner(err?.message || 'Não foi possível processar sua resposta. Tente novamente.');
     } finally {
       setBusy(false);
     }
@@ -351,14 +390,14 @@ export default function CardJourneyPrototype() {
               <img src="/afinz-logo-white.svg" alt="Afinz" className="h-6 object-contain" />
               <span className="h-4 w-px bg-white/25 hidden sm:inline-block" />
               <h1 className="text-base sm:text-lg font-bold tracking-tight text-white flex items-center gap-2">
-                Protótipo — Jornada Cartão no Caixa
+                Jornada Cartão no Caixa
               </h1>
               <Badge className="bg-[#D4ED00] text-[#044A52] hover:bg-[#D4ED00] font-bold text-[11px] border-0">
-                Backend Config-Driven {journeyMeta ? `v${journeyMeta.version}` : ''}
+                Simulação Interativa
               </Badge>
             </div>
             <p className="text-xs text-white/80 mt-1">
-              Passo 1: o caixa apenas convida e exibe o QR Code. Passo 2: ao clicar no QR, a jornada real executa via backend no WhatsApp.
+              Passo 1: o caixa apenas convida e exibe o QR Code. Passo 2: ao clicar no QR, o cliente inicia a contratação pelo WhatsApp.
             </p>
           </div>
 
@@ -370,7 +409,7 @@ export default function CardJourneyPrototype() {
               className="gap-1.5 text-xs bg-white/10 hover:bg-white/20 text-white border-white/25"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
-              Controles Demo
+              Cenário
               {showDemoControls ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
             </Button>
 
@@ -567,7 +606,7 @@ export default function CardJourneyPrototype() {
                     <p className="font-medium text-foreground">
                       {selectedMerchant?.name} · {selectedStore?.name}
                     </p>
-                    <p className="text-[11px] font-mono">Slug: {selectedStore?.qr_code_slug}</p>
+                    <p className="text-[11px]">Código da loja: {selectedStore?.qr_code_slug}</p>
                   </div>
                 </div>
               )}
@@ -576,9 +615,9 @@ export default function CardJourneyPrototype() {
             <div className="mt-4 pt-3 border-t border-border flex items-center justify-between text-[11px] text-muted-foreground">
               <span className="flex items-center gap-1">
                 <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
-                Zero coleta de dados no PDV
+                Sem digitação de dados no caixa
               </span>
-              {journeyMeta && <span>LGPD: {journeyMeta.lgpd_version}</span>}
+              <span>Protegido pela LGPD</span>
             </div>
           </div>
 
@@ -612,7 +651,7 @@ export default function CardJourneyPrototype() {
                     onClick={() => sendInput({ input_type: 'handoff', text: 'Quero falar com um atendente' })}
                     disabled={busy}
                     className="text-[11px] bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors shrink-0"
-                    title="Testar regra RN-08: pedir atendimento humano a qualquer momento"
+                    title="Falar com um atendente"
                   >
                     <Headset className="h-3 w-3" />
                     Atendente
@@ -693,16 +732,16 @@ export default function CardJourneyPrototype() {
                     )}
 
                     {busy && (
-                      <div className="flex items-center gap-1.5 text-[11px] text-slate-600 bg-white/80 rounded-full px-3 py-1 w-fit">
-                        <Loader2 className="h-3 w-3 animate-spin" />
-                        Processando no backend...
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-600 bg-white/90 rounded-full px-3 py-1 w-fit shadow-xs">
+                        <Loader2 className="h-3 w-3 animate-spin text-[#008069]" />
+                        Digitando...
                       </div>
                     )}
 
                     {sessionStatus !== 'active' && (
                       <div className="pt-2 flex justify-center">
                         <Badge variant="outline" className="bg-white/90 text-slate-700 text-[11px] px-3 py-1">
-                          Jornada finalizada ({sessionStatus})
+                          {formatSessionStatusLabel(sessionStatus)}
                         </Badge>
                       </div>
                     )}
@@ -723,8 +762,8 @@ export default function CardJourneyPrototype() {
                   disabled={!sessionId || sessionStatus !== 'active' || busy}
                   placeholder={
                     sessionId
-                      ? 'Digite para testar resposta fora de ordem ou "atendente"...'
-                      : 'Inicie pelo QR Code no Passo 1'
+                      ? 'Digite uma mensagem...'
+                      : 'Escaneie ou clique no QR Code no Passo 1'
                   }
                   className="bg-white dark:bg-slate-950 border-0 rounded-full text-xs h-9"
                 />
@@ -749,7 +788,7 @@ export default function CardJourneyPrototype() {
                       <div>
                         <p className="text-sm font-bold text-foreground">Cadastro Rápido</p>
                         <p className="text-[11px] text-muted-foreground">
-                          Formulário único (validado no backend)
+                          Preencha seu nome completo e CPF em um único passo
                         </p>
                       </div>
                       <button
@@ -817,7 +856,7 @@ export default function CardJourneyPrototype() {
 
               {!leadSnapshot ? (
                 <div className="flex-1 flex items-center justify-center text-center text-xs text-muted-foreground p-4">
-                  Inicie a conversa clicando no QR Code para acompanhar os dados salvos no banco em tempo real.
+                  Inicie a jornada clicando no QR Code para acompanhar os dados coletados do cliente em tempo real.
                 </div>
               ) : (
                 <div className="flex-1 overflow-y-auto pt-3 space-y-3 text-xs">
@@ -825,12 +864,12 @@ export default function CardJourneyPrototype() {
                     <div className="flex justify-between gap-2">
                       <span className="text-muted-foreground">Status:</span>
                       <Badge variant="outline" className="text-[10px]">
-                        {leadSnapshot.decision_status}
+                        {formatDecisionStatus(leadSnapshot.decision_status)}
                       </Badge>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-muted-foreground">Última etapa:</span>
-                      <span className="font-mono text-[11px]">{leadSnapshot.last_step_reached}</span>
+                      <span className="text-muted-foreground">Etapa atual:</span>
+                      <span className="font-medium text-[11px]">{currentStepLabel || '—'}</span>
                     </div>
                     <div className="flex justify-between gap-2">
                       <span className="text-muted-foreground">Nome:</span>
@@ -841,15 +880,15 @@ export default function CardJourneyPrototype() {
                       <span className="font-mono text-[11px]">{leadSnapshot.cpf || '—'}</span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-muted-foreground">Produto:</span>
-                      <span className="font-medium">{leadSnapshot.selected_product || '—'}</span>
+                      <span className="text-muted-foreground">Cartão escolhido:</span>
+                      <span className="font-medium">{formatProductLabel(leadSnapshot.selected_product)}</span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-muted-foreground">Renda:</span>
-                      <span className="font-medium">{leadSnapshot.income_bracket || '—'}</span>
+                      <span className="text-muted-foreground">Faixa de renda:</span>
+                      <span className="font-medium">{formatIncomeLabel(leadSnapshot.income_bracket)}</span>
                     </div>
                     <div className="flex justify-between gap-2">
-                      <span className="text-muted-foreground">Cartão atual:</span>
+                      <span className="text-muted-foreground">Já possui cartão:</span>
                       <span className="font-medium">
                         {leadSnapshot.has_credit_card === true
                           ? 'Sim'
@@ -868,39 +907,34 @@ export default function CardJourneyPrototype() {
                     )}
                   </div>
 
-                  {/* Carimbo LGPD (RN-02) */}
+                  {/* Consentimento LGPD */}
                   <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-border space-y-1">
                     <p className="text-[10px] font-bold uppercase text-muted-foreground flex items-center gap-1">
                       <ShieldCheck className="h-3 w-3 text-emerald-600" />
-                      Auditoria LGPD (RN-02)
+                      Consentimento LGPD
                     </p>
                     <p className="text-[11px]">
-                      Aceite:{' '}
+                      Autorização:{' '}
                       <strong className={leadSnapshot.lgpd_accepted ? 'text-emerald-600' : 'text-amber-600'}>
-                        {leadSnapshot.lgpd_accepted ? 'Autorizado' : 'Não autorizado'}
+                        {leadSnapshot.lgpd_accepted ? 'Autorizado' : 'Pendente'}
                       </strong>
                     </p>
                     {leadSnapshot.lgpd_version && (
-                      <p className="text-[10px] font-mono text-muted-foreground">
-                        Versão: {leadSnapshot.lgpd_version}
+                      <p className="text-[10px] text-muted-foreground">
+                        Versão do termo: {leadSnapshot.lgpd_version}
                       </p>
                     )}
                     {leadSnapshot.lgpd_accepted_at && (
-                      <p className="text-[10px] font-mono text-muted-foreground">
-                        Data: {new Date(leadSnapshot.lgpd_accepted_at).toLocaleString('pt-BR')}
-                      </p>
-                    )}
-                    {leadSnapshot.lgpd_text_hash && (
-                      <p className="text-[10px] font-mono text-muted-foreground truncate" title={leadSnapshot.lgpd_text_hash}>
-                        Hash: {leadSnapshot.lgpd_text_hash.slice(0, 18)}…
+                      <p className="text-[10px] text-muted-foreground">
+                        Registrado em: {new Date(leadSnapshot.lgpd_accepted_at).toLocaleString('pt-BR')}
                       </p>
                     )}
                   </div>
 
-                  {/* Raw JSON */}
+                  {/* Registro completo */}
                   <details className="pt-1">
                     <summary className="text-[11px] font-semibold text-muted-foreground cursor-pointer hover:text-foreground">
-                      Ver JSON completo do lead
+                      Ver registro completo
                     </summary>
                     <pre className="mt-2 p-2 rounded-lg bg-slate-950 text-emerald-300 text-[10px] overflow-x-auto max-h-48">
                       {JSON.stringify(leadSnapshot, null, 2)}
