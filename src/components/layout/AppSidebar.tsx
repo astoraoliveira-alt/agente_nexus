@@ -62,7 +62,6 @@ const platformNavItems = [
   { title: 'Empresas', url: '/companies', icon: Building2, permission: 'companies.view' },
   { title: 'Planos de Serviço', url: '/plans', icon: CreditCard, permission: 'plans.view' },
   { title: 'Resumo Financeiro', url: '/financials', icon: PieChart, permission: 'financials.view' },
-  { title: 'Protótipo Cartão', url: '/card-journey-prototype', icon: QrCode, permission: 'card_prototype.view' },
 ];
 
 export function AppSidebar() {
@@ -76,7 +75,8 @@ export function AppSidebar() {
     conversations, 
     handoffRequests, 
     awaitingReplyCount,
-    salesCockpitAwaitingCount
+    salesCockpitAwaitingCount,
+    canSwitchTenants
   } = useApp();
   const [collapsed, setCollapsed] = useState(false);
   const { onlineUsers } = useTenantPresence(currentUser, currentTenant);
@@ -93,7 +93,16 @@ export function AppSidebar() {
     (isToday(new Date(r.requested_at || r.created_at)) || isToday(new Date(r.handled_at || r.created_at)))
   ).length;
 
+  const isRetailCardTenant = Boolean(
+    (currentTenant as any)?.planDetails?.product_profile === 'retail_card' ||
+    (currentTenant as any)?.plan_details?.product_profile === 'retail_card' ||
+    currentTenant?.slug === 'afinz-cartao'
+  );
+
   const dynamicMainNavItems = [
+    ...(isRetailCardTenant
+      ? [{ title: 'Protótipo Cartão', url: '/card-journey-prototype', icon: QrCode, permission: 'dashboard.view', badge: 'QR' }]
+      : []),
     { title: 'Dashboard', url: '/', icon: LayoutDashboard, permission: 'dashboard.view' },
     { title: 'Consumo', url: '/consumption', icon: BarChart3, permission: 'consumption.view' },
     { title: 'Conversas', url: '/conversations', icon: MessageSquare, permission: 'conversations.view', badge: activeConversationsCount > 0 ? activeConversationsCount : undefined },
@@ -207,6 +216,15 @@ export function AppSidebar() {
                     : "text-sidebar-foreground"
                 )}>{currentTenant.name}</p>
               </div>
+              {canSwitchTenants && (
+                <NavLink
+                  to="/select-tenant"
+                  className="text-[10px] font-semibold px-2 py-1 rounded bg-white/15 hover:bg-white/25 text-white transition-colors shrink-0"
+                  title="Trocar de empresa"
+                >
+                  Trocar
+                </NavLink>
+              )}
             </div>
           </div>
         </div>

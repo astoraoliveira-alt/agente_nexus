@@ -124,7 +124,13 @@ function formatTimeBR(iso: string) {
 }
 
 export default function CardJourneyPrototype() {
-  const { currentTenant } = useApp();
+  const { currentTenant, canSwitchTenants } = useApp();
+
+  const isRetailCardTenant = Boolean(
+    (currentTenant as any)?.planDetails?.product_profile === 'retail_card' ||
+    (currentTenant as any)?.plan_details?.product_profile === 'retail_card' ||
+    currentTenant?.slug === 'afinz-cartao'
+  );
 
   // Catalog loaded from backend (no hardcoded rules in frontend)
   const [loadingCatalog, setLoadingCatalog] = useState(true);
@@ -311,6 +317,29 @@ export default function CardJourneyPrototype() {
     e.preventDefault();
     sendInput({ input_type: 'form', form_payload: formValues });
   };
+
+  if (currentTenant && !isRetailCardTenant) {
+    return (
+      <MainLayout>
+        <div className="p-8 max-w-xl mx-auto mt-12 bg-card border border-border rounded-2xl text-center space-y-3 shadow-xs">
+          <div className="h-12 w-12 rounded-xl bg-slate-100 dark:bg-slate-900 mx-auto flex items-center justify-center text-slate-600">
+            <ShieldCheck className="h-6 w-6" />
+          </div>
+          <h2 className="text-base font-bold text-foreground">Módulo exclusivo da operação Afinz</h2>
+          <p className="text-xs text-muted-foreground">
+            Você está conectado na empresa <strong>{currentTenant.name}</strong>. O Protótipo de Cartão no Caixa está habilitado exclusivamente no ambiente da empresa <strong>Afinz</strong>.
+          </p>
+          {canSwitchTenants && (
+            <div className="pt-2">
+              <Button asChild size="sm" className="bg-emerald-600 hover:bg-emerald-700 text-white text-xs">
+                <a href="/select-tenant">Trocar para empresa Afinz</a>
+              </Button>
+            </div>
+          )}
+        </div>
+      </MainLayout>
+    );
+  }
 
   return (
     <MainLayout>

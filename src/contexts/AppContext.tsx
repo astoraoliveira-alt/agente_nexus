@@ -61,6 +61,8 @@ interface AppContextType {
 
   // Tenant switching
   switchTenant: (tenantId: string) => void;
+  canSwitchTenants: boolean;
+  accessibleCompanyIds: string[];
 
   // Conversation actions
   takeOverConversation: (conversationId: string) => void;
@@ -117,6 +119,7 @@ export function AppProvider({ children }: { children: ReactNode }) {
   const [isLoading, setIsLoading] = useState(true);
   const [currentUser, setCurrentUser] = useState<User | null>(null);
   const [currentTenant, setCurrentTenant] = useState<Tenant | null>(null);
+  const [accessibleCompanyIds, setAccessibleCompanyIds] = useState<string[]>([]);
   const [conversations, setConversations] = useState<Conversation[]>([]); // Initialize empty, load on effect
   const [selectedConversation, setSelectedConversation] = useState<Conversation | null>(null);
   const [slideOverOpen, setSlideOverOpen] = useState(false);
@@ -320,13 +323,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
               setUserPermissions(getDefaultPermissionsForRole(businessUser.role));
             }
 
-            // 5. Tenant Logic
+            // 5. Tenant Logic (Supports Super Admin + Multi-Company Memberships)
             const savedTenantId = localStorage.getItem('davos_active_tenant_id');
-            // For non-super_admin users (operators, etc.), their assigned tenantId ALWAYS takes precedence
-            // to avoid loading an inaccessible tenant from stale localStorage
-            const tenantIdToLoad = businessUser.role === 'super_admin'
+            const isSuperAdminBoot = businessUser.role === 'super_admin';
+            const allowedIds = isSuperAdminBoot
+              ? []
+              : await api.getUserCompanyIds(businessUser.id, businessUser.tenantId);
+            setAccessibleCompanyIds(allowedIds);
+
+            const hasMultipleCompanies = isSuperAdminBoot || allowedIds.length > 1;
+            const tenantIdToLoad = isSuperAdminBoot
               ? (savedTenantId || null)
-              : (businessUser.tenantId || savedTenantId);
+              : hasMultipleCompanies
+              ? (savedTenantId && allowedIds.includes(savedTenantId) ? savedTenantId : null)
+              : (businessUser.tenantId || allowedIds[0] || savedTenantId);
 
             if (tenantIdToLoad) {
               const tenant = await api.getTenant(tenantIdToLoad);
@@ -335,8 +345,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                 localStorage.setItem('davos_active_tenant_id', tenant.id);
                 console.log('🏢 Tenant loaded:', tenant.name);
               } else {
-                console.warn('⚠️ Tenant fetch failed via getTenant. Attempting fallback via getCompanies...');
-                const availableCompanies = await api.getCompanies();
+                console.warn('⚠️ Tenant fetch failed via getTenant. Attempting fallback via getAccessibleCompanies...');
+                const availableCompanies = await api.getAccessibleCompanies(businessUser.id, businessUser.role, businessUser.tenantId);
                 const fallbackTenant = availableCompanies.find((company) => company.id === tenantIdToLoad)
                   || (businessUser.tenantId ? availableCompanies.find((company) => company.id === businessUser.tenantId) : null)
                   || (availableCompanies.length === 1 ? availableCompanies[0] : null);
@@ -349,8 +359,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
                   console.warn('⚠️ No tenant could be loaded for business user.');
                 }
               }
-            } else if (businessUser.role !== 'super_admin') {
-              const availableCompanies = await api.getCompanies();
+            } else if (!hasMultipleCompanies) {
+              const availableCompanies = await api.getAccessibleCompanies(businessUser.id, businessUser.role, businessUser.tenantId);
               const autoTenant = (businessUser.tenantId ? availableCompanies.find((company) => company.id === businessUser.tenantId) : null)
                 || (availableCompanies.length === 1 ? availableCompanies[0] : null);
               if (autoTenant) {
@@ -1081,9 +1091,20 @@ export function AppProvider({ children }: { children: ReactNode }) {
     }
   };
 
+  const canSwitchTenants = Boolean(
+    currentUser?.role === 'super_admin' || accessibleCompanyIds.length > 1
+  );
+
   const switchTenant = async (tenantId: string) => {
     try {
-      // In real app, we check if user has access to that tenant.
+      if (
+        currentUser &&
+        currentUser.role !== 'super_admin' &&
+        accessibleCompanyIds.length > 0 &&
+        !accessibleCompanyIds.includes(tenantId)
+      ) {
+        throw new Error('Acesso negado a esta empresa');
+      }
       const targetTenant = await api.getTenant(tenantId);
       if (!targetTenant) {
         throw new Error('Tenant not found or access denied');
@@ -1384,6 +1405,8 @@ export function AppProvider({ children }: { children: ReactNode }) {
         closeConversation,
         transferConversation,
         switchTenant,
+        canSwitchTenants,
+        accessibleCompanyIds,
         sendMessage,
         fetchMessages,
         handoffRequests,

@@ -7,6 +7,7 @@ import { Label } from '@/components/ui/label';
 
 import { supabase } from '@/lib/supabase';
 import { AuthService } from '@/services/auth';
+import { api } from '@/services/api';
 
 function translateLoginError(message: string): string {
   if (!message) return 'Falha ao processar as credenciais. Verifique seus dados.';
@@ -79,6 +80,9 @@ export default function Login() {
 
         if (userProfile?.role === 'super_admin') {
           window.location.href = '/select-tenant';
+        } else if (userProfile?.id) {
+          const companyIds = await api.getUserCompanyIds(userProfile.id, userProfile.tenantId);
+          window.location.href = companyIds.length > 1 ? '/select-tenant' : '/';
         } else {
           window.location.href = '/';
         }

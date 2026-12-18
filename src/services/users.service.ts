@@ -299,5 +299,108 @@ async getTenant(tenantId: string): Promise<Company | null> {
                 whatsappOfficialProviders: company.plan_prices?.whatsappOfficialProviders ?? company.plan_prices?.whatsapp_official_providers ?? plan.whatsapp_official_providers ?? ['meta', 'zenvia']
             } : undefined
         } as unknown as Company;
+    },
+
+    async getUserCompanyIds(userId: string, primaryTenantId?: string | null): Promise<string[]> {
+        const ids = new Set<string>();
+        if (primaryTenantId) ids.add(primaryTenantId);
+
+        const { data, error } = await supabase
+            .from('user_company_memberships')
+            .select('tenant_id')
+            .eq('user_id', userId);
+
+        if (!error && Array.isArray(data)) {
+            for (const row of data) {
+                if (row.tenant_id) ids.add(row.tenant_id);
+            }
+        }
+        return Array.from(ids);
+    },
+
+    async getAccessibleCompanies(
+        userId: string,
+        role: string,
+        primaryTenantId?: string | null
+    ): Promise<Company[]> {
+        const isSuper = role === 'super_admin';
+        const { data: overview, error: overviewErr } = await supabase.rpc('get_companies_overview');
+
+        let allowedSet: Set<string> | null = null;
+        if (!isSuper) {
+            const allowedIds = await this.getUserCompanyIds(userId, primaryTenantId);
+            allowedSet = new Set(allowedIds);
+            if (allowedSet.size === 0) return [];
+        }
+
+        if (!overviewErr && Array.isArray(overview)) {
+            return overview
+                .filter((c: any) => !allowedSet || allowedSet.has(c.id))
+                .map((c: any) => ({
+                    id: c.id,
+                    name: c.name,
+                    slug: c.slug,
+                    status: c.status,
+                    planId: c.plan_tier,
+                    createdAt: new Date(c.created_at),
+                    limits: c.plan_details?.limits || {},
+                    settings: c.privacy_settings || {},
+                    plan: c.plan_tier,
+                    planName: c.plan_name || 'Free',
+                    privacySettings: c.privacy_settings || {},
+                    planPrices: c.plan_prices || {},
+                    brand_color: c.brand_color,
+                    logo_url: c.logo_url,
+                    _count: {
+                        agents: c.agents_count || 0,
+                        users: c.users_count || 0,
+                        tokens: c.total_tokens || 0,
+                        messages: c.total_messages || 0
+                    }
+                })) as unknown as Company[];
+        }
+
+        // Direct fallback query
+        let q = supabase.from('companies').select('*').order('name', { ascending: true });
+        if (allowedSet) {
+            q = q.in('id', Array.from(allowedSet));
+        }
+        const { data: rows } = await q;
+        return (rows || []).map((c: any) => ({
+            ...c,
+            planId: c.plan_tier,
+            createdAt: new Date(c.created_at),
+            privacySettings: c.privacy_settings || {}
+        })) as unknown as Company[];
+    },
+
+    async setUserCompanyMemberships(
+        userId: string,
+        tenantIds: string[],
+        profileId?: string | null
+    ): Promise<void> {
+        const uniqueIds = Array.from(new Set(tenantIds.filter(Boolean)));
+        if (uniqueIds.length === 0) return;
+
+        // Remove memberships no longer selected
+        await supabase
+            .from('user_company_memberships')
+            .delete()
+            .eq('user_id', userId);
+
+        const payload = uniqueIds.map((tenantId) => ({
+            user_id: userId,
+            tenant_id: tenantId,
+            profile_id: profileId || null
+        }));
+
+        const { error } = await supabase
+            .from('user_company_memberships')
+            .upsert(payload, { onConflict: 'user_id,tenant_id' });
+
+        if (error) {
+            console.error('Error saving user company memberships:', error);
+            throw error;
+        }
     }
 };

@@ -20,8 +20,13 @@ export default function SelectTenant() {
   useEffect(() => {
     setMounted(true);
     const loadCompanies = async () => {
+      if (!currentUser) return;
       try {
-        const data = await api.getCompanies();
+        const data = await api.getAccessibleCompanies(
+          currentUser.id,
+          currentUser.role,
+          currentUser.tenantId
+        );
         setCompanies(data);
         if (data.length === 1) {
           await switchTenant(data[0].id);
@@ -36,7 +41,7 @@ export default function SelectTenant() {
       }
     };
     loadCompanies();
-  }, []);
+  }, [currentUser?.id, currentUser?.role, currentUser?.tenantId]);
 
   const handleSelect = async (tenantId: string, name: string) => {
     setErrorMsg(null);

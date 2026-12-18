@@ -40,6 +40,10 @@ export default function Users() {
   const [search, setSearch] = useState('');
   const [users, setUsers] = useState<User[]>([]);
   const [profiles, setProfiles] = useState<ManagedProfile[]>([]);
+  const [allCompanies, setAllCompanies] = useState<{ id: string; name: string; slug?: string }[]>([]);
+  const [selectedCompanyIds, setSelectedCompanyIds] = useState<string[]>([]);
+
+  const isSuperAdmin = currentUser?.role === 'super_admin';
 
   const [isDialogOpen, setIsDialogOpen] = useState(false);
   const [editingUser, setEditingUser] = useState<User | null>(null);
@@ -59,6 +63,10 @@ export default function Users() {
           ]);
           setUsers(usersData);
           setProfiles(profilesData);
+          if (isSuperAdmin) {
+            const comps = await api.getCompanies().catch(() => []);
+            setAllCompanies(comps.map((c) => ({ id: c.id, name: c.name, slug: c.slug })));
+          }
         } catch (error) {
           console.error('Failed to fetch users:', error);
           toast.error('Erro ao carregar usuários');
@@ -73,10 +81,14 @@ export default function Users() {
     u.email?.toLowerCase().includes(search.toLowerCase())
   );
 
-  const handleOpenDialog = (user?: User) => {
+  const handleOpenDialog = async (user?: User) => {
     if (user) {
       setEditingUser(user);
       setFormData(user);
+      if (isSuperAdmin) {
+        const ids = await api.getUserCompanyIds(user.id, user.tenantId);
+        setSelectedCompanyIds(ids.length > 0 ? ids : (currentTenant?.id ? [currentTenant.id] : []));
+      }
     } else {
       const defaultProfile = profiles.find((profile) => profile.systemKey === 'operator');
       setEditingUser(null);
@@ -86,8 +98,19 @@ export default function Users() {
         role: 'operator',
         profileId: defaultProfile?.id || null,
       });
+      setSelectedCompanyIds(currentTenant?.id ? [currentTenant.id] : []);
     }
     setIsDialogOpen(true);
+  };
+
+  const toggleCompanyAccess = (companyId: string) => {
+    setSelectedCompanyIds((prev) => {
+      if (prev.includes(companyId)) {
+        if (prev.length <= 1) return prev; // Keep at least 1 company
+        return prev.filter((id) => id !== companyId);
+      }
+      return [...prev, companyId];
+    });
   };
 
   const handleSaveUser = async () => {
@@ -101,6 +124,9 @@ export default function Users() {
           name: cleanName,
           email: cleanEmail,
         });
+        if (isSuperAdmin && selectedCompanyIds.length > 0) {
+          await api.setUserCompanyMemberships(editingUser.id, selectedCompanyIds, updatedUser.profileId);
+        }
         setUsers(prev => prev.map(u => u.id === editingUser.id ? updatedUser : u));
         toast.success(`Usuário ${updatedUser.name} atualizado`);
       } else {
@@ -140,6 +166,9 @@ export default function Users() {
           role: roleToAssign
         };
         const createdUser = await api.createUser(newUserPayload);
+        if (isSuperAdmin && createdUser?.id && selectedCompanyIds.length > 0) {
+          await api.setUserCompanyMemberships(createdUser.id, selectedCompanyIds, createdUser.profileId);
+        }
         setUsers(prev => [...prev, createdUser]);
         toast.success(`Convite enviado para ${createdUser.email}`);
       }
@@ -513,6 +542,34 @@ export default function Users() {
                   </p>
                 )}
               </div>
+
+              {isSuperAdmin && allCompanies.length > 0 && (
+                <div className="space-y-2 pt-1 border-t border-border">
+                  <Label className="text-xs font-semibold">Empresas com Acesso (Multi-Empresa)</Label>
+                  <p className="text-[11px] text-muted-foreground">
+                    Marque em quais empresas este usuário pode entrar. Com 2 ou mais empresas, ele escolherá o ambiente ao logar.
+                  </p>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5 max-h-36 overflow-y-auto p-2 rounded-md border border-border bg-muted/20">
+                    {allCompanies.map((comp) => {
+                      const checked = selectedCompanyIds.includes(comp.id);
+                      return (
+                        <label
+                          key={comp.id}
+                          className="flex items-center gap-2 text-xs px-2 py-1.5 rounded hover:bg-muted cursor-pointer"
+                        >
+                          <input
+                            type="checkbox"
+                            checked={checked}
+                            onChange={() => toggleCompanyAccess(comp.id)}
+                            className="rounded border-input accent-emerald-600"
+                          />
+                          <span className="truncate font-medium">{comp.name}</span>
+                        </label>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
 
               <div className="flex justify-end gap-3 pt-2">
                 <Button variant="outline" onClick={() => setIsDialogOpen(false)}>Cancelar</Button>

@@ -18,7 +18,7 @@ const ProtectedRoute = ({ children }: { children: ReactNode }) => {
         );
     }
 
-    const { currentUser, currentTenant, isLoading } = appContext;
+    const { currentUser, currentTenant, canSwitchTenants, isLoading } = appContext;
 
     if (isLoading) {
         return (
@@ -32,9 +32,8 @@ const ProtectedRoute = ({ children }: { children: ReactNode }) => {
         return <Navigate to="/login" state={{ from: location }} replace />;
     }
 
-    // MULTI-TENANT GUARD: Force Super Admins to select a tenant if they haven't yet
-    // Only redirect if not already on the selection page
-    if (currentUser.role === 'super_admin' && !currentTenant && location.pathname !== '/select-tenant') {
+    // MULTI-TENANT GUARD: Force Super Admins or multi-company users to select a tenant if none active
+    if ((currentUser.role === 'super_admin' || canSwitchTenants) && !currentTenant && location.pathname !== '/select-tenant') {
         return <Navigate to="/select-tenant" replace />;
     }
 
