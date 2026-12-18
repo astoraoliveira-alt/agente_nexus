@@ -23,7 +23,8 @@ import {
   Activity,
   Gauge,
   Zap,
-  Database
+  Database,
+  QrCode
 } from 'lucide-react';
 import { NavLink } from '@/components/NavLink';
 import { useApp } from '@/contexts/AppContext';
@@ -61,6 +62,7 @@ const platformNavItems = [
   { title: 'Empresas', url: '/companies', icon: Building2, permission: 'companies.view' },
   { title: 'Planos de Serviço', url: '/plans', icon: CreditCard, permission: 'plans.view' },
   { title: 'Resumo Financeiro', url: '/financials', icon: PieChart, permission: 'financials.view' },
+  { title: 'Protótipo Cartão', url: '/card-journey-prototype', icon: QrCode, permission: 'card_prototype.view' },
 ];
 
 export function AppSidebar() {

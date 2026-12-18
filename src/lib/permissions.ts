@@ -186,6 +186,9 @@ export const PERMISSION_MODULES: PermissionModule[] = [
     { action: 'view', name: 'Acesso à tela', description: 'Controla a exibição da tela no menu e a entrada no módulo.', internalOnly: true },
     { action: 'export', name: 'Exportar Financeiro', description: 'Exportar relatórios financeiros.', internalOnly: true },
   ], true),
+  defineModule('card_prototype', 'Protótipo Cartão', 'Simulador interativo da jornada de cartão no caixa (QR Code -> WhatsApp).', 'admin_davos', [
+    { action: 'view', name: 'Acesso à tela', description: 'Controla a exibição da tela de protótipo no menu.', internalOnly: true },
+  ], true),
 ];
 
 export const PERMISSIONS_CATALOG: PermissionDefinition[] = PERMISSION_MODULES.flatMap((module) => module.permissions);

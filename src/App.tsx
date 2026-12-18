@@ -37,6 +37,7 @@ import HandoffHub from "./pages/HandoffHub";
 import IncidentManagement from "./pages/IncidentManagement";
 import SchemaExplorer from "./pages/SchemaExplorer";
 import SalesCockpit from "./pages/SalesCockpit";
+import CardJourneyPrototype from "./pages/CardJourneyPrototype";
 
 
 const queryClient = new QueryClient();
@@ -85,6 +86,7 @@ const App = () => (
             <Route path="/handoff-hub" element={<ProtectedRoute><HandoffHub /></ProtectedRoute>} />
             <Route path="/incidents" element={<ProtectedRoute><IncidentManagement /></ProtectedRoute>} />
             <Route path="/schema-explorer" element={<ProtectedRoute><SchemaExplorer /></ProtectedRoute>} />
+            <Route path="/card-journey-prototype" element={<ProtectedRoute><CardJourneyPrototype /></ProtectedRoute>} />
 
             <Route path="*" element={<NotFound />} />
           </Routes>

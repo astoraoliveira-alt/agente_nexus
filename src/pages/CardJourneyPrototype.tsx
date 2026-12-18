@@ -1,0 +1,886 @@
+import React, { useEffect, useRef, useState } from 'react';
+import { MainLayout } from '@/components/layout/MainLayout';
+import { supabase } from '@/lib/supabase';
+import { useApp } from '@/contexts/AppContext';
+import { QRCodeSVG } from 'qrcode.react';
+import {
+  QrCode,
+  Smartphone,
+  SlidersHorizontal,
+  Database,
+  RotateCcw,
+  Send,
+  Headset,
+  CheckCircle2,
+  ShieldCheck,
+  Store,
+  ChevronDown,
+  ChevronUp,
+  ClipboardList,
+  Loader2,
+  X,
+  AlertCircle,
+  Sparkles,
+} from 'lucide-react';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { cn } from '@/lib/utils';
+
+interface MerchantItem {
+  id: string;
+  tenant_id: string;
+  name: string;
+  code: string;
+  partnership_tier: string;
+  has_extra_benefit: boolean;
+  extra_benefit_text: string | null;
+  discount_rule: string;
+}
+
+interface StoreItem {
+  id: string;
+  merchant_id: string;
+  name: string;
+  qr_code_slug: string;
+  whatsapp_number: string | null;
+  whatsapp_prefill_text: string;
+}
+
+interface JourneyMeta {
+  id: string;
+  journey_key: string;
+  version: number;
+  name: string;
+  lgpd_version: string;
+  total_steps: number;
+}
+
+interface PromptButton {
+  id: string;
+  title: string;
+}
+
+interface PromptField {
+  key: string;
+  label: string;
+  placeholder?: string;
+}
+
+interface ActivePrompt {
+  step_id: string;
+  step_label: string;
+  type: 'message' | 'buttons' | 'form' | 'lgpd_consent' | 'api_call' | 'terminal';
+  text: string;
+  buttons: PromptButton[];
+  cta_label?: string | null;
+  fields: PromptField[];
+}
+
+interface TranscriptMessage {
+  id: string;
+  sender: 'user' | 'bot';
+  text: string;
+  timestamp: string;
+  step_id?: string;
+}
+
+function renderWhatsAppFormatting(text: string) {
+  const lines = String(text || '').split('\n');
+  return lines.map((line, lineIdx) => {
+    const tokens = line.split(/(\*[^*]+\*|_[^_]+_)/g);
+    return (
+      <React.Fragment key={lineIdx}>
+        {tokens.map((tok, i) => {
+          if (tok.startsWith('*') && tok.endsWith('*') && tok.length > 2) {
+            return (
+              <strong key={i} className="font-semibold">
+                {tok.slice(1, -1)}
+              </strong>
+            );
+          }
+          if (tok.startsWith('_') && tok.endsWith('_') && tok.length > 2) {
+            return (
+              <em key={i} className="italic opacity-80 text-[11px]">
+                {tok.slice(1, -1)}
+              </em>
+            );
+          }
+          return <React.Fragment key={i}>{tok}</React.Fragment>;
+        })}
+        {lineIdx < lines.length - 1 && <br />}
+      </React.Fragment>
+    );
+  });
+}
+
+function formatTimeBR(iso: string) {
+  try {
+    return new Date(iso).toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+  } catch {
+    return '';
+  }
+}
+
+export default function CardJourneyPrototype() {
+  const { currentTenant } = useApp();
+
+  // Catalog loaded from backend (no hardcoded rules in frontend)
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [merchants, setMerchants] = useState<MerchantItem[]>([]);
+  const [stores, setStores] = useState<StoreItem[]>([]);
+  const [journeyMeta, setJourneyMeta] = useState<JourneyMeta | null>(null);
+
+  // Demo controls (collapsed by default per Spec Section 6)
+  const [showDemoControls, setShowDemoControls] = useState(false);
+  const [showLeadPanel, setShowLeadPanel] = useState(false);
+  const [selectedStoreSlug, setSelectedStoreSlug] = useState<string>('');
+  const [mockDecision, setMockDecision] = useState<'approved' | 'pending' | 'denied'>('approved');
+  const [mockLimit, setMockLimit] = useState<string>('1850');
+
+  // Step 1 (Cashier) -> Step 2 (WhatsApp Simulator)
+  const [qrVisible, setQrVisible] = useState(false);
+  const [sessionId, setSessionId] = useState<string | null>(null);
+  const [sessionStatus, setSessionStatus] = useState<string>('idle');
+  const [currentStepLabel, setCurrentStepLabel] = useState<string>('');
+  const [messages, setMessages] = useState<TranscriptMessage[]>([]);
+  const [activePrompt, setActivePrompt] = useState<ActivePrompt | null>(null);
+  const [leadSnapshot, setLeadSnapshot] = useState<Record<string, any> | null>(null);
+
+  // Simulator input & WhatsApp Flow form modal
+  const [busy, setBusy] = useState(false);
+  const [errorBanner, setErrorBanner] = useState<string | null>(null);
+  const [freeText, setFreeText] = useState('');
+  const [formOpen, setFormOpen] = useState(false);
+  const [formValues, setFormValues] = useState<Record<string, string>>({});
+  const [formErrors, setFormErrors] = useState<Record<string, string>>({});
+
+  const chatEndRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    chatEndRef.current?.scrollIntoView({ behavior: 'smooth' });
+  }, [messages, activePrompt, busy]);
+
+  useEffect(() => {
+    let mounted = true;
+    async function loadCatalog() {
+      setLoadingCatalog(true);
+      setErrorBanner(null);
+      try {
+        const { data, error } = await supabase.functions.invoke('journey-engine', {
+          body: {
+            action: 'catalog',
+            tenant_id: currentTenant?.id || undefined,
+          },
+        });
+        if (error) throw error;
+        if (!mounted) return;
+        setMerchants(data?.merchants || []);
+        setStores(data?.stores || []);
+        setJourneyMeta(data?.journey || null);
+        if (data?.stores?.length > 0) {
+          setSelectedStoreSlug(data.stores[0].qr_code_slug);
+        }
+      } catch (err: any) {
+        if (mounted) {
+          setErrorBanner(err?.message || 'Erro ao carregar catálogo da jornada.');
+        }
+      } finally {
+        if (mounted) setLoadingCatalog(false);
+      }
+    }
+    loadCatalog();
+    return () => {
+      mounted = false;
+    };
+  }, [currentTenant?.id]);
+
+  const selectedStore = stores.find((s) => s.qr_code_slug === selectedStoreSlug) || stores[0] || null;
+  const selectedMerchant =
+    merchants.find((m) => m.id === selectedStore?.merchant_id) || merchants[0] || null;
+
+  const qrUrl = selectedStore
+    ? `https://wa.me/${selectedStore.whatsapp_number || '5511999990001'}?text=${encodeURIComponent(
+        selectedStore.whatsapp_prefill_text
+      )}`
+    : '';
+
+  const resetSimulation = () => {
+    setQrVisible(false);
+    setSessionId(null);
+    setSessionStatus('idle');
+    setCurrentStepLabel('');
+    setMessages([]);
+    setActivePrompt(null);
+    setLeadSnapshot(null);
+    setFormOpen(false);
+    setFormValues({});
+    setFormErrors({});
+    setFreeText('');
+    setErrorBanner(null);
+  };
+
+  // Passo 2: Clicar no QR Code inicia a sessão real no backend (journey-engine)
+  const handleQrClickStart = async () => {
+    if (!selectedStore || busy) return;
+    setBusy(true);
+    setErrorBanner(null);
+    setFormOpen(false);
+    setFormErrors({});
+    try {
+      const { data, error } = await supabase.functions.invoke('journey-engine', {
+        body: {
+          action: 'start',
+          mode: 'prototype',
+          store_slug: selectedStore.qr_code_slug,
+          mock_decision: mockDecision,
+          mock_limit: Number(mockLimit) || 1850,
+        },
+      });
+      if (error) throw error;
+      if (!data?.ok) throw new Error(data?.error || 'Falha ao iniciar jornada.');
+
+      setSessionId(data.session_id);
+      setSessionStatus(data.status);
+      setCurrentStepLabel(data.current_step_label || data.current_step);
+      setMessages(data.messages || []);
+      setActivePrompt(data.active_prompt || null);
+      setLeadSnapshot(data.lead_snapshot || null);
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Erro ao iniciar simulação no backend.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const sendInput = async (payload: {
+    input_type: 'button' | 'form' | 'text' | 'handoff';
+    button_id?: string;
+    text?: string;
+    form_payload?: Record<string, string>;
+  }) => {
+    if (!sessionId || busy) return;
+    setBusy(true);
+    setErrorBanner(null);
+    try {
+      const { data, error } = await supabase.functions.invoke('journey-engine', {
+        body: {
+          action: 'input',
+          session_id: sessionId,
+          mock_decision: mockDecision,
+          mock_limit: Number(mockLimit) || 1850,
+          ...payload,
+        },
+      });
+      if (error) throw error;
+
+      // Backend returned field validation errors (RN-03) — keep form open with server errors
+      if (data?.validation_errors) {
+        setFormErrors(data.validation_errors);
+        return;
+      }
+
+      if (!data?.ok) {
+        throw new Error(data?.error || 'Falha ao processar resposta.');
+      }
+
+      setFormOpen(false);
+      setFormErrors({});
+      setSessionStatus(data.status);
+      setCurrentStepLabel(data.current_step_label || data.current_step);
+      setMessages(data.messages || []);
+      setActivePrompt(data.active_prompt || null);
+      setLeadSnapshot(data.lead_snapshot || null);
+    } catch (err: any) {
+      setErrorBanner(err?.message || 'Erro ao comunicar com o journey-engine.');
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleSendFreeText = (e: React.FormEvent) => {
+    e.preventDefault();
+    const txt = freeText.trim();
+    if (!txt) return;
+    setFreeText('');
+    sendInput({ input_type: 'text', text: txt });
+  };
+
+  const handleSubmitForm = (e: React.FormEvent) => {
+    e.preventDefault();
+    sendInput({ input_type: 'form', form_payload: formValues });
+  };
+
+  return (
+    <MainLayout>
+      <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-4">
+        {/* Top Header */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-card border border-border rounded-xl p-4 shadow-xs">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <h1 className="text-lg font-bold tracking-tight text-foreground flex items-center gap-2">
+                <QrCode className="h-5 w-5 text-emerald-600" />
+                Protótipo — Jornada Cartão no Caixa
+              </h1>
+              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 text-[11px]">
+                Backend Config-Driven {journeyMeta ? `v${journeyMeta.version}` : ''}
+              </Badge>
+            </div>
+            <p className="text-xs text-muted-foreground mt-1">
+              Passo 1: o caixa apenas convida e exibe o QR Code. Passo 2: ao clicar no QR, a jornada real executa via backend no WhatsApp.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowDemoControls((v) => !v)}
+              className="gap-1.5 text-xs"
+            >
+              <SlidersHorizontal className="h-3.5 w-3.5" />
+              Controles Demo
+              {showDemoControls ? <ChevronUp className="h-3.5 w-3.5" /> : <ChevronDown className="h-3.5 w-3.5" />}
+            </Button>
+
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={() => setShowLeadPanel((v) => !v)}
+              className={cn(
+                'gap-1.5 text-xs',
+                showLeadPanel && 'border-emerald-500 text-emerald-700 bg-emerald-50/50 dark:bg-emerald-950/30'
+              )}
+            >
+              <Database className="h-3.5 w-3.5" />
+              Dados do Lead
+              {leadSnapshot && (
+                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+              )}
+            </Button>
+
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={resetSimulation}
+              className="gap-1.5 text-xs"
+            >
+              <RotateCcw className="h-3.5 w-3.5" />
+              Reiniciar
+            </Button>
+          </div>
+        </div>
+
+        {/* Collapsible Demo Controls (Recolhido por padrão — Spec Seção 6) */}
+        {showDemoControls && (
+          <div className="bg-slate-50 dark:bg-slate-900/60 border border-border rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Supermercado / Loja (Perfil de Parceria)</Label>
+              <select
+                value={selectedStoreSlug}
+                onChange={(e) => {
+                  setSelectedStoreSlug(e.target.value);
+                  resetSimulation();
+                }}
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
+              >
+                {stores.map((st) => {
+                  const m = merchants.find((item) => item.id === st.merchant_id);
+                  return (
+                    <option key={st.id} value={st.qr_code_slug}>
+                      {m?.name} ({m?.has_extra_benefit ? 'Com Benefício Extra' : 'Sem Benefício Extra'}) — {st.name}
+                    </option>
+                  );
+                })}
+              </select>
+              {selectedMerchant && (
+                <p className="text-[11px] text-muted-foreground">
+                  {selectedMerchant.has_extra_benefit
+                    ? '✅ Benefício extra ativo na conversa'
+                    : 'ℹ️ Sem benefício extra (conversa omite menção)'}
+                </p>
+              )}
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Desfecho Simulado da Análise</Label>
+              <div className="flex gap-1.5">
+                {(['approved', 'pending', 'denied'] as const).map((dec) => (
+                  <Button
+                    key={dec}
+                    type="button"
+                    size="sm"
+                    variant={mockDecision === dec ? 'default' : 'outline'}
+                    onClick={() => setMockDecision(dec)}
+                    className={cn(
+                      'flex-1 text-xs h-9',
+                      mockDecision === dec && dec === 'approved' && 'bg-emerald-600 hover:bg-emerald-700',
+                      mockDecision === dec && dec === 'pending' && 'bg-amber-600 hover:bg-amber-700',
+                      mockDecision === dec && dec === 'denied' && 'bg-slate-700 hover:bg-slate-800'
+                    )}
+                  >
+                    {dec === 'approved' ? 'Aprovado' : dec === 'pending' ? 'Pendente' : 'Negado'}
+                  </Button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Limite Simulado (quando Aprovado)</Label>
+              <Input
+                type="number"
+                value={mockLimit}
+                onChange={(e) => setMockLimit(e.target.value)}
+                disabled={mockDecision !== 'approved'}
+                className="h-9 text-xs"
+                placeholder="1850"
+              />
+            </div>
+          </div>
+        )}
+
+        {errorBanner && (
+          <div className="flex items-center gap-2 p-3 rounded-lg bg-rose-50 border border-rose-200 text-rose-800 text-xs">
+            <AlertCircle className="h-4 w-4 shrink-0" />
+            <span>{errorBanner}</span>
+          </div>
+        )}
+
+        {/* Main Workspace: Step 1 (Cashier) + Step 2 (WhatsApp) + Collapsible Lead Drawer */}
+        <div className={cn('grid gap-4', showLeadPanel ? 'grid-cols-1 lg:grid-cols-12' : 'grid-cols-1 lg:grid-cols-12')}>
+          {/* PASSO 1 — TELA DO CAIXA */}
+          <div className={cn(showLeadPanel ? 'lg:col-span-4' : 'lg:col-span-5', 'bg-card border border-border rounded-2xl p-5 flex flex-col justify-between shadow-xs')}>
+            <div className="space-y-4">
+              <div className="flex items-center justify-between">
+                <Badge className="bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[11px] font-semibold">
+                  PASSO 1 · CAIXA DO SUPERMERCADO
+                </Badge>
+                {selectedMerchant && (
+                  <span className="text-[11px] text-muted-foreground flex items-center gap-1">
+                    <Store className="h-3.5 w-3.5" />
+                    {selectedMerchant.name}
+                  </span>
+                )}
+              </div>
+
+              {/* Script do Operador */}
+              <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-border p-4 space-y-2">
+                <p className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">
+                  Fala do Operador de Caixa
+                </p>
+                <p className="text-base font-semibold text-foreground leading-snug">
+                  “Quer ganhar desconto na sua próxima compra?”
+                </p>
+                <p className="text-xs text-muted-foreground">
+                  O caixa <strong>não digita CPF nem nome</strong>. Se o cliente disser não, segue normalmente. Se disser sim, basta exibir o QR Code abaixo.
+                </p>
+              </div>
+
+              {loadingCatalog ? (
+                <div className="py-12 flex items-center justify-center text-muted-foreground text-xs gap-2">
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  Carregando configuração da loja...
+                </div>
+              ) : !qrVisible ? (
+                <div className="py-8 flex flex-col items-center justify-center text-center space-y-4 border-2 border-dashed border-border rounded-xl p-6">
+                  <div className="h-14 w-14 rounded-2xl bg-emerald-50 dark:bg-emerald-950/40 flex items-center justify-center text-emerald-600">
+                    <QrCode className="h-7 w-7" />
+                  </div>
+                  <div className="space-y-1">
+                    <p className="text-sm font-semibold text-foreground">Aguardando resposta do cliente</p>
+                    <p className="text-xs text-muted-foreground max-w-xs">
+                      Clique abaixo quando o cliente demonstrar interesse em ganhar o desconto.
+                    </p>
+                  </div>
+                  <Button
+                    size="lg"
+                    onClick={() => setQrVisible(true)}
+                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-2 shadow-sm"
+                  >
+                    <QrCode className="h-4 w-4" />
+                    Cliente disse sim: mostrar QR
+                  </Button>
+                </div>
+              ) : (
+                <div className="flex flex-col items-center text-center space-y-3">
+                  <button
+                    type="button"
+                    onClick={handleQrClickStart}
+                    disabled={busy}
+                    className="group relative p-5 bg-white rounded-2xl border-2 border-emerald-500 shadow-md hover:shadow-lg hover:scale-[1.01] transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    title="Clique no QR Code para iniciar a simulação no WhatsApp"
+                  >
+                    <QRCodeSVG
+                      value={qrUrl || 'https://wa.me/5511999990001'}
+                      size={196}
+                      level="M"
+                      includeMargin={false}
+                    />
+                    <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-center gap-1.5 text-xs font-bold text-emerald-700">
+                      {busy ? (
+                        <>
+                          <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                          Iniciando WhatsApp...
+                        </>
+                      ) : (
+                        <>
+                          <Sparkles className="h-3.5 w-3.5" />
+                          Clique no QR para simular Passo 2 →
+                        </>
+                      )}
+                    </div>
+                  </button>
+
+                  <div className="text-xs text-muted-foreground space-y-0.5">
+                    <p className="font-medium text-foreground">
+                      {selectedMerchant?.name} · {selectedStore?.name}
+                    </p>
+                    <p className="text-[11px] font-mono">Slug: {selectedStore?.qr_code_slug}</p>
+                  </div>
+                </div>
+              )}
+            </div>
+
+            <div className="mt-4 pt-3 border-t border-border flex items-center justify-between text-[11px] text-muted-foreground">
+              <span className="flex items-center gap-1">
+                <ShieldCheck className="h-3.5 w-3.5 text-emerald-600" />
+                Zero coleta de dados no PDV
+              </span>
+              {journeyMeta && <span>LGPD: {journeyMeta.lgpd_version}</span>}
+            </div>
+          </div>
+
+          {/* PASSO 2 — CELULAR DO CLIENTE (SIMULADOR WHATSAPP) */}
+          <div className={cn(showLeadPanel ? 'lg:col-span-5' : 'lg:col-span-7', 'flex flex-col items-center')}>
+            <div className="w-full max-w-[440px] bg-[#efeae2] dark:bg-slate-950 rounded-[28px] border-[6px] border-slate-800 shadow-xl overflow-hidden flex flex-col h-[640px] relative">
+              {/* WhatsApp Header */}
+              <div className="bg-[#075e54] text-white px-4 py-3 flex items-center justify-between shrink-0">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <div className="h-9 w-9 rounded-full bg-emerald-500/20 border border-white/30 flex items-center justify-center shrink-0">
+                    <Smartphone className="h-4 w-4 text-white" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="flex items-center gap-1.5">
+                      <p className="text-sm font-semibold truncate">
+                        {selectedMerchant?.name || 'Cartão Parceiro'}
+                      </p>
+                      <CheckCircle2 className="h-3.5 w-3.5 text-emerald-300 shrink-0" />
+                    </div>
+                    <p className="text-[11px] text-emerald-100 truncate">
+                      {sessionId
+                        ? `Etapa: ${currentStepLabel}`
+                        : 'Passo 2 · Aguardando leitura do QR Code'}
+                    </p>
+                  </div>
+                </div>
+
+                {sessionId && sessionStatus === 'active' && (
+                  <button
+                    type="button"
+                    onClick={() => sendInput({ input_type: 'handoff', text: 'Quero falar com um atendente' })}
+                    disabled={busy}
+                    className="text-[11px] bg-white/15 hover:bg-white/25 px-2.5 py-1 rounded-full flex items-center gap-1 transition-colors shrink-0"
+                    title="Testar regra RN-08: pedir atendimento humano a qualquer momento"
+                  >
+                    <Headset className="h-3 w-3" />
+                    Atendente
+                  </button>
+                )}
+              </div>
+
+              {/* Chat Messages Area */}
+              <div className="flex-1 overflow-y-auto p-3.5 space-y-2.5">
+                {!sessionId ? (
+                  <div className="h-full flex flex-col items-center justify-center text-center p-6 space-y-3">
+                    <div className="h-12 w-12 rounded-full bg-white/80 dark:bg-slate-900 flex items-center justify-center shadow-xs">
+                      <QrCode className="h-6 w-6 text-emerald-700" />
+                    </div>
+                    <p className="text-xs font-medium text-slate-700 dark:text-slate-300 max-w-[260px]">
+                      Exiba o QR Code no <strong>Passo 1</strong> e clique sobre ele para iniciar a jornada do cliente no WhatsApp.
+                    </p>
+                  </div>
+                ) : (
+                  <>
+                    {messages.map((msg) => (
+                      <div
+                        key={msg.id}
+                        className={cn(
+                          'flex flex-col max-w-[88%]',
+                          msg.sender === 'user' ? 'ml-auto items-end' : 'mr-auto items-start'
+                        )}
+                      >
+                        <div
+                          className={cn(
+                            'rounded-xl px-3 py-2 text-[13px] leading-relaxed shadow-xs',
+                            msg.sender === 'user'
+                              ? 'bg-[#d9fdd3] text-slate-900 rounded-tr-none'
+                              : 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 rounded-tl-none'
+                          )}
+                        >
+                          <div>{renderWhatsAppFormatting(msg.text)}</div>
+                          <div className="text-[10px] text-slate-500 text-right mt-1">
+                            {formatTimeBR(msg.timestamp)}
+                          </div>
+                        </div>
+                      </div>
+                    ))}
+
+                    {/* Interactive Prompt Controls (Buttons or WhatsApp Flow CTA) */}
+                    {activePrompt && sessionStatus === 'active' && (
+                      <div className="space-y-1.5 pt-1 max-w-[88%]">
+                        {activePrompt.type === 'form' && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setFormErrors({});
+                              setFormOpen(true);
+                            }}
+                            disabled={busy}
+                            className="w-full py-2.5 px-3 rounded-xl bg-white dark:bg-slate-900 border border-emerald-500/50 text-emerald-700 dark:text-emerald-400 font-semibold text-xs flex items-center justify-center gap-2 shadow-xs hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors"
+                          >
+                            <ClipboardList className="h-4 w-4" />
+                            {activePrompt.cta_label || 'Abrir formulário'}
+                          </button>
+                        )}
+
+                        {(activePrompt.type === 'buttons' || activePrompt.type === 'lgpd_consent') &&
+                          activePrompt.buttons.map((btn) => (
+                            <button
+                              key={btn.id}
+                              type="button"
+                              onClick={() =>
+                                sendInput({ input_type: 'button', button_id: btn.id, text: btn.title })
+                              }
+                              disabled={busy}
+                              className="w-full py-2.5 px-3 rounded-xl bg-white dark:bg-slate-900 border border-slate-200 dark:border-slate-800 text-[#008069] dark:text-emerald-400 font-semibold text-xs text-center shadow-xs hover:bg-emerald-50 dark:hover:bg-emerald-950/30 transition-colors"
+                            >
+                              {btn.title}
+                            </button>
+                          ))}
+                      </div>
+                    )}
+
+                    {busy && (
+                      <div className="flex items-center gap-1.5 text-[11px] text-slate-600 bg-white/80 rounded-full px-3 py-1 w-fit">
+                        <Loader2 className="h-3 w-3 animate-spin" />
+                        Processando no backend...
+                      </div>
+                    )}
+
+                    {sessionStatus !== 'active' && (
+                      <div className="pt-2 flex justify-center">
+                        <Badge variant="outline" className="bg-white/90 text-slate-700 text-[11px] px-3 py-1">
+                          Jornada finalizada ({sessionStatus})
+                        </Badge>
+                      </div>
+                    )}
+
+                    <div ref={chatEndRef} />
+                  </>
+                )}
+              </div>
+
+              {/* Free Text Input (tests RN-05 out-of-order & RN-08 human handoff) */}
+              <form
+                onSubmit={handleSendFreeText}
+                className="bg-[#f0f2f5] dark:bg-slate-900 px-3 py-2 flex items-center gap-2 border-t border-slate-200 dark:border-slate-800 shrink-0"
+              >
+                <Input
+                  value={freeText}
+                  onChange={(e) => setFreeText(e.target.value)}
+                  disabled={!sessionId || sessionStatus !== 'active' || busy}
+                  placeholder={
+                    sessionId
+                      ? 'Digite para testar resposta fora de ordem ou "atendente"...'
+                      : 'Inicie pelo QR Code no Passo 1'
+                  }
+                  className="bg-white dark:bg-slate-950 border-0 rounded-full text-xs h-9"
+                />
+                <Button
+                  type="submit"
+                  size="icon"
+                  disabled={!sessionId || sessionStatus !== 'active' || busy || !freeText.trim()}
+                  className="h-9 w-9 rounded-full bg-[#008069] hover:bg-[#006d59] text-white shrink-0"
+                >
+                  <Send className="h-4 w-4" />
+                </Button>
+              </form>
+
+              {/* WhatsApp Flow Native-Style Bottom Sheet Modal (Nome + CPF) */}
+              {formOpen && activePrompt?.type === 'form' && (
+                <div className="absolute inset-0 bg-black/50 flex items-end z-20">
+                  <form
+                    onSubmit={handleSubmitForm}
+                    className="w-full bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-3 shadow-2xl animate-in slide-in-from-bottom duration-200"
+                  >
+                    <div className="flex items-center justify-between pb-2 border-b border-border">
+                      <div>
+                        <p className="text-sm font-bold text-foreground">Cadastro Rápido</p>
+                        <p className="text-[11px] text-muted-foreground">
+                          Formulário único (validado no backend)
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => setFormOpen(false)}
+                        className="p-1 rounded-full hover:bg-muted"
+                      >
+                        <X className="h-4 w-4" />
+                      </button>
+                    </div>
+
+                    {activePrompt.fields.map((field) => (
+                      <div key={field.key} className="space-y-1">
+                        <Label className="text-xs font-semibold">{field.label}</Label>
+                        <Input
+                          value={formValues[field.key] || ''}
+                          onChange={(e) =>
+                            setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                          }
+                          placeholder={field.placeholder}
+                          className={cn(
+                            'h-9 text-xs',
+                            formErrors[field.key] && 'border-rose-500 focus-visible:ring-rose-500'
+                          )}
+                        />
+                        {formErrors[field.key] && (
+                          <p className="text-[11px] text-rose-600 font-medium">
+                            {formErrors[field.key]}
+                          </p>
+                        )}
+                      </div>
+                    ))}
+
+                    <Button
+                      type="submit"
+                      disabled={busy}
+                      className="w-full bg-[#008069] hover:bg-[#006d59] text-white text-xs font-semibold h-10"
+                    >
+                      {busy ? (
+                        <Loader2 className="h-4 w-4 animate-spin" />
+                      ) : (
+                        'Enviar cadastro'
+                      )}
+                    </Button>
+                  </form>
+                </div>
+              )}
+            </div>
+          </div>
+
+          {/* PAINEL DE DADOS DO LEAD (Recolhido por padrão — Spec Seção 6) */}
+          {showLeadPanel && (
+            <div className="lg:col-span-3 bg-card border border-border rounded-2xl p-4 shadow-xs flex flex-col h-[640px]">
+              <div className="flex items-center justify-between pb-2.5 border-b border-border">
+                <div className="flex items-center gap-1.5">
+                  <Database className="h-4 w-4 text-emerald-600" />
+                  <h2 className="text-xs font-bold uppercase tracking-wider text-foreground">
+                    Lead Capturado
+                  </h2>
+                </div>
+                <Badge variant="outline" className="text-[10px]">
+                  Tempo real
+                </Badge>
+              </div>
+
+              {!leadSnapshot ? (
+                <div className="flex-1 flex items-center justify-center text-center text-xs text-muted-foreground p-4">
+                  Inicie a conversa clicando no QR Code para acompanhar os dados salvos no banco em tempo real.
+                </div>
+              ) : (
+                <div className="flex-1 overflow-y-auto pt-3 space-y-3 text-xs">
+                  <div className="space-y-1.5">
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">Status:</span>
+                      <Badge variant="outline" className="text-[10px]">
+                        {leadSnapshot.decision_status}
+                      </Badge>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">Última etapa:</span>
+                      <span className="font-mono text-[11px]">{leadSnapshot.last_step_reached}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">Nome:</span>
+                      <span className="font-medium text-right">{leadSnapshot.full_name || '—'}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">CPF:</span>
+                      <span className="font-mono text-[11px]">{leadSnapshot.cpf || '—'}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">Produto:</span>
+                      <span className="font-medium">{leadSnapshot.selected_product || '—'}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">Renda:</span>
+                      <span className="font-medium">{leadSnapshot.income_bracket || '—'}</span>
+                    </div>
+                    <div className="flex justify-between gap-2">
+                      <span className="text-muted-foreground">Cartão atual:</span>
+                      <span className="font-medium">
+                        {leadSnapshot.has_credit_card === true
+                          ? 'Sim'
+                          : leadSnapshot.has_credit_card === false
+                          ? 'Não'
+                          : '—'}
+                      </span>
+                    </div>
+                    {leadSnapshot.approved_limit && (
+                      <div className="flex justify-between gap-2">
+                        <span className="text-muted-foreground">Limite aprovado:</span>
+                        <span className="font-bold text-emerald-600">
+                          R$ {Number(leadSnapshot.approved_limit).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Carimbo LGPD (RN-02) */}
+                  <div className="p-2.5 rounded-lg bg-slate-50 dark:bg-slate-900 border border-border space-y-1">
+                    <p className="text-[10px] font-bold uppercase text-muted-foreground flex items-center gap-1">
+                      <ShieldCheck className="h-3 w-3 text-emerald-600" />
+                      Auditoria LGPD (RN-02)
+                    </p>
+                    <p className="text-[11px]">
+                      Aceite:{' '}
+                      <strong className={leadSnapshot.lgpd_accepted ? 'text-emerald-600' : 'text-amber-600'}>
+                        {leadSnapshot.lgpd_accepted ? 'Autorizado' : 'Não autorizado'}
+                      </strong>
+                    </p>
+                    {leadSnapshot.lgpd_version && (
+                      <p className="text-[10px] font-mono text-muted-foreground">
+                        Versão: {leadSnapshot.lgpd_version}
+                      </p>
+                    )}
+                    {leadSnapshot.lgpd_accepted_at && (
+                      <p className="text-[10px] font-mono text-muted-foreground">
+                        Data: {new Date(leadSnapshot.lgpd_accepted_at).toLocaleString('pt-BR')}
+                      </p>
+                    )}
+                    {leadSnapshot.lgpd_text_hash && (
+                      <p className="text-[10px] font-mono text-muted-foreground truncate" title={leadSnapshot.lgpd_text_hash}>
+                        Hash: {leadSnapshot.lgpd_text_hash.slice(0, 18)}…
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Raw JSON */}
+                  <details className="pt-1">
+                    <summary className="text-[11px] font-semibold text-muted-foreground cursor-pointer hover:text-foreground">
+                      Ver JSON completo do lead
+                    </summary>
+                    <pre className="mt-2 p-2 rounded-lg bg-slate-950 text-emerald-300 text-[10px] overflow-x-auto max-h-48">
+                      {JSON.stringify(leadSnapshot, null, 2)}
+                    </pre>
+                  </details>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      </div>
+    </MainLayout>
+  );
+}
