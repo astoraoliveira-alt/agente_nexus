@@ -72,10 +72,17 @@ interface AcquisitionStats {
     day: string;
     qr_scans: number;
     registered: number;
+    product_selected: number;
+    income_answered: number;
     lgpd_accepted: number;
+    lgpd_declined: number;
     approved: number;
     pending: number;
     denied: number;
+    abandoned: number;
+    handoff: number;
+    avg_approved_limit: number;
+    conversion_rate_pct: number;
   }>;
   is_merchant_scoped: boolean;
 }
@@ -96,12 +103,30 @@ const STEP_LABELS: Record<string, string> = {
 };
 
 function formatDateParam(date: Date) {
-  return date.toISOString().slice(0, 10);
+  const y = date.getFullYear();
+  const m = String(date.getMonth() + 1).padStart(2, '0');
+  const d = String(date.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+}
+
+function buildMonthOptions() {
+  const now = new Date();
+  const opts: Array<{ value: string; label: string }> = [];
+  const monthNames = ['Jan', 'Fev', 'Mar', 'Abr', 'Mai', 'Jun', 'Jul', 'Ago', 'Set', 'Out', 'Nov', 'Dez'];
+  for (let i = 0; i < 12; i++) {
+    const dt = new Date(now.getFullYear(), now.getMonth() - i, 1);
+    const val = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, '0')}`;
+    const label = `${monthNames[dt.getMonth()]}/${dt.getFullYear()}`;
+    opts.push({ value: val, label });
+  }
+  return opts;
 }
 
 export function CardAcquisitionDashboard() {
   const { currentTenant, currentUser } = useApp();
-  const [period, setPeriod] = useState<'today' | '7d' | '15d' | '30d' | 'all'>('30d');
+  const monthOptions = useMemo(() => buildMonthOptions(), []);
+  const [periodMode, setPeriodMode] = useState<'current_month' | 'specific_month' | '2m' | '3m' | '6m'>('current_month');
+  const [selectedMonth, setSelectedMonth] = useState<string>(() => monthOptions[0]?.value || '');
   const [modeFilter, setModeFilter] = useState<'all' | 'production' | 'prototype'>('all');
   const [selectedMerchantId, setSelectedMerchantId] = useState<string>('all');
   const [stats, setStats] = useState<AcquisitionStats | null>(null);
@@ -109,21 +134,25 @@ export function CardAcquisitionDashboard() {
   const [refreshTick, setRefreshTick] = useState(0);
 
   const dateRange = useMemo(() => {
-    const end = new Date();
-    const start = new Date();
-    if (period === 'today') {
-      // same day
-    } else if (period === '7d') {
-      start.setDate(end.getDate() - 7);
-    } else if (period === '15d') {
-      start.setDate(end.getDate() - 15);
-    } else if (period === '30d') {
-      start.setDate(end.getDate() - 30);
-    } else {
-      start.setFullYear(2025, 0, 1);
+    const now = new Date();
+    if (periodMode === 'current_month') {
+      const start = new Date(now.getFullYear(), now.getMonth(), 1);
+      const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
+      return { start: formatDateParam(start), end: formatDateParam(end) };
     }
+    if (periodMode === 'specific_month' && selectedMonth) {
+      const [yStr, mStr] = selectedMonth.split('-');
+      const y = Number(yStr);
+      const m = Number(mStr) - 1;
+      const start = new Date(y, m, 1);
+      const end = new Date(y, m + 1, 0);
+      return { start: formatDateParam(start), end: formatDateParam(end) };
+    }
+    const monthsBack = periodMode === '2m' ? 1 : periodMode === '3m' ? 2 : 5;
+    const start = new Date(now.getFullYear(), now.getMonth() - monthsBack, 1);
+    const end = new Date(now.getFullYear(), now.getMonth() + 1, 0);
     return { start: formatDateParam(start), end: formatDateParam(end) };
-  }, [period]);
+  }, [periodMode, selectedMonth]);
 
   useEffect(() => {
     let active = true;
@@ -172,10 +201,12 @@ export function CardAcquisitionDashboard() {
     { label: '5. Cartão Aprovado', value: s?.approved_count || 0, color: 'bg-emerald-500' },
   ];
 
-  const dailyChartData = (stats?.by_day || []).map((d) => ({
-    ...d,
-    dayLabel: d.day.split('-').reverse().slice(0, 2).join('/'),
-  }));
+  const dailyChartData = [...(stats?.by_day || [])]
+    .reverse()
+    .map((d) => ({
+      ...d,
+      dayLabel: d.day.split('-').reverse().slice(0, 2).join('/'),
+    }));
 
   return (
     <div className="min-h-screen bg-[#F8FAFC] pb-16">
@@ -256,22 +287,52 @@ export function CardAcquisitionDashboard() {
               </select>
 
               <div className="flex bg-white border border-slate-200 rounded-lg p-0.5">
-                {(['today', '7d', '15d', '30d', 'all'] as const).map((p) => (
+                {([
+                  { key: 'current_month', label: 'Mês Atual' },
+                  { key: '2m', label: '2 Meses' },
+                  { key: '3m', label: '3 Meses' },
+                  { key: '6m', label: '6 Meses' },
+                ] as const).map((p) => (
                   <button
-                    key={p}
+                    key={p.key}
                     type="button"
-                    onClick={() => setPeriod(p)}
+                    onClick={() => setPeriodMode(p.key)}
                     className={cn(
                       'px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors',
-                      period === p
+                      periodMode === p.key
                         ? 'bg-[#044A52] text-white'
                         : 'text-slate-600 hover:bg-slate-100'
                     )}
                   >
-                    {p === 'today' ? 'Hoje' : p === 'all' ? 'Tudo' : p}
+                    {p.label}
                   </button>
                 ))}
               </div>
+
+              <select
+                value={periodMode === 'specific_month' ? selectedMonth : ''}
+                onChange={(e) => {
+                  if (!e.target.value) {
+                    setPeriodMode('current_month');
+                  } else {
+                    setSelectedMonth(e.target.value);
+                    setPeriodMode('specific_month');
+                  }
+                }}
+                className={cn(
+                  'h-8 rounded-lg border px-2.5 text-xs font-medium',
+                  periodMode === 'specific_month'
+                    ? 'border-[#00B5B8] bg-[#00B5B8]/10 text-[#044A52] font-bold'
+                    : 'border-slate-200 bg-white text-slate-700'
+                )}
+              >
+                <option value="">Mês específico...</option>
+                {monthOptions.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
             </div>
           </div>
 
@@ -335,6 +396,123 @@ export function CardAcquisitionDashboard() {
                       R$ {Number(s?.avg_approved_limit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
                     </p>
                     <p className="text-[11px] text-slate-500">Média das propostas aprovadas</p>
+                  </div>
+                </div>
+
+                {/* MATRIZ EXECUTIVA DIÁRIA DO FUNIL (Linhas = Dia do Mês · Colunas = Etapas do Funil) */}
+                <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">
+                        Matriz Diária do Funil de Captação (por Dia do Mês)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Cada linha representa um dia do período selecionado ({dateRange.start.split('-').reverse().join('/')} a {dateRange.end.split('-').reverse().join('/')}) e cada coluna mostra quantos leads atingiram cada etapa.
+                      </p>
+                    </div>
+                    <Badge variant="outline" className="text-[11px] font-semibold text-[#044A52] border-[#00B5B8]/40 bg-[#00B5B8]/10 w-fit">
+                      {(stats?.by_day || []).length} {(stats?.by_day || []).length === 1 ? 'dia com movimento' : 'dias com movimento'}
+                    </Badge>
+                  </div>
+
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-[10px] font-bold uppercase tracking-wider border-b border-slate-200">
+                          <th colSpan={2} className="text-left px-4 py-2 bg-[#044A52]/10 text-[#044A52] border-r border-slate-200">
+                            Captação no Caixa
+                          </th>
+                          <th colSpan={5} className="text-center px-3 py-2 bg-[#00B5B8]/10 text-[#007D82] border-r border-slate-200">
+                            Funil de Jornada (WhatsApp)
+                          </th>
+                          <th colSpan={7} className="text-center px-3 py-2 bg-emerald-50 text-emerald-800">
+                            Resultado &amp; Atendimento
+                          </th>
+                        </tr>
+                        <tr className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
+                          <th className="text-left px-4 py-2.5">Dia</th>
+                          <th className="text-right px-3 py-2.5 border-r border-slate-200">QR Escaneados</th>
+                          <th className="text-right px-3 py-2.5">Cadastro</th>
+                          <th className="text-right px-3 py-2.5">Produto</th>
+                          <th className="text-right px-3 py-2.5">Renda</th>
+                          <th className="text-right px-3 py-2.5">Opt-in LGPD</th>
+                          <th className="text-right px-3 py-2.5 border-r border-slate-200">Recusa LGPD</th>
+                          <th className="text-right px-3 py-2.5">Aprovados</th>
+                          <th className="text-right px-3 py-2.5">Pendentes</th>
+                          <th className="text-right px-3 py-2.5">Negados</th>
+                          <th className="text-right px-3 py-2.5">Abandono 24h</th>
+                          <th className="text-right px-3 py-2.5">Atendente</th>
+                          <th className="text-right px-3 py-2.5">Limite Médio</th>
+                          <th className="text-right px-4 py-2.5">Conv.</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {!stats?.by_day || stats.by_day.length === 0 ? (
+                          <tr>
+                            <td colSpan={14} className="px-4 py-10 text-center text-slate-400">
+                              Nenhuma captação registrada no período selecionado.
+                            </td>
+                          </tr>
+                        ) : (
+                          <>
+                            {stats.by_day.map((row) => (
+                              <tr key={row.day} className="hover:bg-slate-50/80 transition-colors">
+                                <td className="px-4 py-2.5 font-bold text-slate-900 whitespace-nowrap">
+                                  {row.day.split('-').reverse().join('/')}
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-bold text-[#044A52] border-r border-slate-100">
+                                  {row.qr_scans}
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-medium text-slate-800">{row.registered}</td>
+                                <td className="px-3 py-2.5 text-right text-slate-700">{row.product_selected}</td>
+                                <td className="px-3 py-2.5 text-right text-slate-700">{row.income_answered}</td>
+                                <td className="px-3 py-2.5 text-right font-semibold text-[#007D82]">{row.lgpd_accepted}</td>
+                                <td className="px-3 py-2.5 text-right text-amber-700 border-r border-slate-100">
+                                  {row.lgpd_declined}
+                                </td>
+                                <td className="px-3 py-2.5 text-right font-bold text-emerald-700">{row.approved}</td>
+                                <td className="px-3 py-2.5 text-right text-amber-700">{row.pending}</td>
+                                <td className="px-3 py-2.5 text-right text-rose-600">{row.denied}</td>
+                                <td className="px-3 py-2.5 text-right text-slate-500">{row.abandoned}</td>
+                                <td className="px-3 py-2.5 text-right text-slate-700">{row.handoff}</td>
+                                <td className="px-3 py-2.5 text-right font-semibold text-[#044A52] whitespace-nowrap">
+                                  {Number(row.avg_approved_limit || 0) > 0
+                                    ? `R$ ${Number(row.avg_approved_limit).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+                                    : '—'}
+                                </td>
+                                <td className="px-4 py-2.5 text-right font-bold text-emerald-700">
+                                  {row.conversion_rate_pct}%
+                                </td>
+                              </tr>
+                            ))}
+
+                            {/* Linha de Total Consolidado */}
+                            <tr className="bg-slate-100/80 font-bold text-slate-900 border-t-2 border-slate-300">
+                              <td className="px-4 py-3 uppercase text-[11px]">Total do Período</td>
+                              <td className="px-3 py-3 text-right text-[#044A52] border-r border-slate-200">{s?.qr_scans || 0}</td>
+                              <td className="px-3 py-3 text-right">{s?.registered_count || 0}</td>
+                              <td className="px-3 py-3 text-right">{s?.product_selected_count || 0}</td>
+                              <td className="px-3 py-3 text-right">{s?.income_answered_count || 0}</td>
+                              <td className="px-3 py-3 text-right text-[#007D82]">{s?.lgpd_accepted_count || 0}</td>
+                              <td className="px-3 py-3 text-right text-amber-700 border-r border-slate-200">{s?.lgpd_declined_count || 0}</td>
+                              <td className="px-3 py-3 text-right text-emerald-700">{s?.approved_count || 0}</td>
+                              <td className="px-3 py-3 text-right text-amber-700">{s?.pending_count || 0}</td>
+                              <td className="px-3 py-3 text-right text-rose-600">{s?.denied_count || 0}</td>
+                              <td className="px-3 py-3 text-right text-slate-600">{s?.abandoned_count || 0}</td>
+                              <td className="px-3 py-3 text-right">{s?.handoff_count || 0}</td>
+                              <td className="px-3 py-3 text-right text-[#044A52] whitespace-nowrap">
+                                {Number(s?.avg_approved_limit || 0) > 0
+                                  ? `R$ ${Number(s?.avg_approved_limit).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}`
+                                  : '—'}
+                              </td>
+                              <td className="px-4 py-3 text-right text-emerald-700">
+                                {qrScans > 0 ? `${Math.round(((s?.approved_count || 0) / qrScans) * 1000) / 10}%` : '0%'}
+                              </td>
+                            </tr>
+                          </>
+                        )}
+                      </tbody>
+                    </table>
                   </div>
                 </div>
 
