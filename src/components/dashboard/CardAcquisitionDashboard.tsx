@@ -1,0 +1,556 @@
+import { useEffect, useMemo, useState } from 'react';
+import { supabase } from '@/lib/supabase';
+import { useApp } from '@/contexts/AppContext';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import { Button } from '@/components/ui/button';
+import { Badge } from '@/components/ui/badge';
+import { CardMerchantsManager } from './CardMerchantsManager';
+import {
+  QrCode,
+  Users,
+  ShieldCheck,
+  CheckCircle2,
+  Wallet,
+  RefreshCw,
+  Store,
+  BarChart3,
+  Clock,
+  XCircle,
+  AlertTriangle,
+  CreditCard,
+  Sparkles,
+  Loader2,
+} from 'lucide-react';
+import {
+  ResponsiveContainer,
+  BarChart,
+  Bar,
+  XAxis,
+  YAxis,
+  Tooltip,
+  CartesianGrid,
+  Legend,
+} from 'recharts';
+import { cn } from '@/lib/utils';
+
+interface AcquisitionStats {
+  summary: {
+    qr_scans: number;
+    registered_count: number;
+    product_selected_count: number;
+    income_answered_count: number;
+    lgpd_accepted_count: number;
+    lgpd_declined_count: number;
+    approved_count: number;
+    pending_count: number;
+    denied_count: number;
+    abandoned_count: number;
+    handoff_count: number;
+    avg_approved_limit: number;
+    private_label_count: number;
+    open_credit_count: number;
+  };
+  dropoffs_by_step: Array<{ step_id: string; qty: number }>;
+  by_merchant: Array<{
+    merchant_id: string;
+    merchant_name: string;
+    merchant_code: string;
+    has_extra_benefit: boolean;
+    partnership_tier: string;
+    qr_scans: number;
+    registered: number;
+    lgpd_accepted: number;
+    approved: number;
+    pending: number;
+    denied: number;
+    abandoned: number;
+    avg_approved_limit: number;
+    conversion_rate_pct: number;
+    approval_rate_pct: number;
+  }>;
+  by_day: Array<{
+    day: string;
+    qr_scans: number;
+    registered: number;
+    lgpd_accepted: number;
+    approved: number;
+    pending: number;
+    denied: number;
+  }>;
+  is_merchant_scoped: boolean;
+}
+
+const STEP_LABELS: Record<string, string> = {
+  welcome: 'Boas-vindas',
+  registration_form: 'Cadastro (Nome + CPF)',
+  explain_benefit: 'Explicação do Benefício',
+  choose_product: 'Escolha do Cartão',
+  explain_difference: 'Dúvida sobre Cartões',
+  confirm_data: 'Confirmação de Dados',
+  income_bracket: 'Faixa de Renda',
+  has_credit_card: 'Cartão Atual',
+  lgpd_consent: 'Consentimento LGPD',
+  closing_lgpd_declined: 'Recusou Consentimento LGPD',
+  closing_declined: 'Não quis iniciar',
+  handoff: 'Atendimento Humano',
+};
+
+function formatDateParam(date: Date) {
+  return date.toISOString().slice(0, 10);
+}
+
+export function CardAcquisitionDashboard() {
+  const { currentTenant, currentUser } = useApp();
+  const [period, setPeriod] = useState<'today' | '7d' | '15d' | '30d' | 'all'>('30d');
+  const [modeFilter, setModeFilter] = useState<'all' | 'production' | 'prototype'>('all');
+  const [selectedMerchantId, setSelectedMerchantId] = useState<string>('all');
+  const [stats, setStats] = useState<AcquisitionStats | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [refreshTick, setRefreshTick] = useState(0);
+
+  const dateRange = useMemo(() => {
+    const end = new Date();
+    const start = new Date();
+    if (period === 'today') {
+      // same day
+    } else if (period === '7d') {
+      start.setDate(end.getDate() - 7);
+    } else if (period === '15d') {
+      start.setDate(end.getDate() - 15);
+    } else if (period === '30d') {
+      start.setDate(end.getDate() - 30);
+    } else {
+      start.setFullYear(2025, 0, 1);
+    }
+    return { start: formatDateParam(start), end: formatDateParam(end) };
+  }, [period]);
+
+  useEffect(() => {
+    let active = true;
+    async function loadStats() {
+      if (!currentTenant?.id) return;
+      setLoading(true);
+      try {
+        const { data, error } = await supabase.rpc('get_card_acquisition_stats', {
+          p_tenant_id: currentTenant.id,
+          p_start_date: dateRange.start,
+          p_end_date: dateRange.end,
+          p_merchant_id: selectedMerchantId === 'all' ? null : selectedMerchantId,
+          p_mode: modeFilter,
+          p_user_id: currentUser?.role === 'super_admin' ? null : currentUser?.id || null,
+        });
+        if (error) throw error;
+        if (active && data) {
+          setStats(data as unknown as AcquisitionStats);
+        }
+      } catch (err) {
+        console.error('Erro ao carregar Painel de Captação:', err);
+      } finally {
+        if (active) setLoading(false);
+      }
+    }
+    loadStats();
+    return () => {
+      active = false;
+    };
+  }, [currentTenant?.id, currentUser?.id, currentUser?.role, dateRange.start, dateRange.end, selectedMerchantId, modeFilter, refreshTick]);
+
+  const s = stats?.summary;
+  const qrScans = s?.qr_scans || 0;
+  const regRate = qrScans > 0 ? Math.round(((s?.registered_count || 0) / qrScans) * 100) : 0;
+  const lgpdRate = qrScans > 0 ? Math.round(((s?.lgpd_accepted_count || 0) / qrScans) * 100) : 0;
+  const approvalRate =
+    (s?.lgpd_accepted_count || 0) > 0
+      ? Math.round(((s?.approved_count || 0) / (s?.lgpd_accepted_count || 1)) * 100)
+      : 0;
+
+  const funnelStages = [
+    { label: '1. QR Escaneado', value: s?.qr_scans || 0, color: 'bg-[#044A52]' },
+    { label: '2. Cadastro (Nome + CPF)', value: s?.registered_count || 0, color: 'bg-[#008C95]' },
+    { label: '3. Produto Escolhido', value: s?.product_selected_count || 0, color: 'bg-[#00B5B8]' },
+    { label: '4. Consentimento LGPD', value: s?.lgpd_accepted_count || 0, color: 'bg-emerald-600' },
+    { label: '5. Cartão Aprovado', value: s?.approved_count || 0, color: 'bg-emerald-500' },
+  ];
+
+  const dailyChartData = (stats?.by_day || []).map((d) => ({
+    ...d,
+    dayLabel: d.day.split('-').reverse().slice(0, 2).join('/'),
+  }));
+
+  return (
+    <div className="min-h-screen bg-[#F8FAFC] pb-16">
+      <div className="p-4 lg:p-8 max-w-[1600px] mx-auto space-y-6">
+        {/* Banner Executivo Afinz */}
+        <div className="bg-gradient-to-r from-[#044A52] via-[#055861] to-[#007D82] text-white rounded-2xl p-5 shadow-sm flex flex-col md:flex-row md:items-center md:justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <img src="/afinz-logo-white.svg" alt="Afinz" className="h-6 object-contain" />
+              <span className="h-4 w-px bg-white/25 hidden sm:inline-block" />
+              <h1 className="text-lg font-bold tracking-tight">Painel de Captação — Cartão no Caixa</h1>
+              {stats?.is_merchant_scoped && (
+                <Badge className="bg-[#D4ED00] text-[#044A52] text-[10px] font-bold border-0">
+                  Visão Supermercado
+                </Badge>
+              )}
+            </div>
+            <p className="text-xs text-white/80">
+              Acompanhamento de QR Codes escaneados, avanço por etapa, opt-in LGPD, aprovações e desempenho por supermercado.
+            </p>
+          </div>
+
+          <div className="flex items-center gap-2 flex-wrap">
+            <Button
+              size="sm"
+              variant="outline"
+              onClick={() => setRefreshTick((t) => t + 1)}
+              className="bg-white/10 hover:bg-white/20 text-white border-white/25 gap-1.5 text-xs"
+            >
+              <RefreshCw className={cn('h-3.5 w-3.5', loading && 'animate-spin')} />
+              Atualizar
+            </Button>
+          </div>
+        </div>
+
+        <Tabs defaultValue="overview" className="space-y-5">
+          <div className="flex flex-col md:flex-row md:items-center justify-between gap-3 border-b border-slate-200 pb-3">
+            <TabsList className="bg-slate-200/70 p-1 rounded-xl w-fit">
+              <TabsTrigger
+                value="overview"
+                className="gap-2 px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-[#044A52] data-[state=active]:shadow-sm rounded-lg"
+              >
+                <BarChart3 className="w-4 h-4 text-[#00B5B8]" />
+                Painel de Captação
+              </TabsTrigger>
+              <TabsTrigger
+                value="merchants"
+                className="gap-2 px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-[#044A52] data-[state=active]:shadow-sm rounded-lg"
+              >
+                <Store className="w-4 h-4 text-[#044A52]" />
+                Mercados, Lojas &amp; QR Codes
+              </TabsTrigger>
+            </TabsList>
+
+            {/* Filtros do Painel */}
+            <div className="flex items-center gap-2 flex-wrap">
+              <select
+                value={selectedMerchantId}
+                onChange={(e) => setSelectedMerchantId(e.target.value)}
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700"
+              >
+                <option value="all">Todos os Supermercados</option>
+                {(stats?.by_merchant || []).map((m) => (
+                  <option key={m.merchant_id} value={m.merchant_id}>
+                    {m.merchant_name}
+                  </option>
+                ))}
+              </select>
+
+              <select
+                value={modeFilter}
+                onChange={(e) => setModeFilter(e.target.value as any)}
+                className="h-8 rounded-lg border border-slate-200 bg-white px-2.5 text-xs font-medium text-slate-700"
+              >
+                <option value="all">Origem: Todas</option>
+                <option value="production">Apenas Produção (WhatsApp)</option>
+                <option value="prototype">Apenas Simulação</option>
+              </select>
+
+              <div className="flex bg-white border border-slate-200 rounded-lg p-0.5">
+                {(['today', '7d', '15d', '30d', 'all'] as const).map((p) => (
+                  <button
+                    key={p}
+                    type="button"
+                    onClick={() => setPeriod(p)}
+                    className={cn(
+                      'px-2.5 py-1 text-[11px] font-semibold rounded-md transition-colors',
+                      period === p
+                        ? 'bg-[#044A52] text-white'
+                        : 'text-slate-600 hover:bg-slate-100'
+                    )}
+                  >
+                    {p === 'today' ? 'Hoje' : p === 'all' ? 'Tudo' : p}
+                  </button>
+                ))}
+              </div>
+            </div>
+          </div>
+
+          <TabsContent value="overview" className="space-y-6 mt-0">
+            {loading && !stats ? (
+              <div className="py-20 flex items-center justify-center text-sm text-slate-500 gap-2">
+                <Loader2 className="h-5 w-5 animate-spin text-[#00B5B8]" />
+                Carregando indicadores de captação...
+              </div>
+            ) : (
+              <>
+                {/* 5 KPI Cards */}
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-4">
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-1">
+                    <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+                      <span>QR ESCANEADOS</span>
+                      <QrCode className="h-4 w-4 text-[#00B5B8]" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-slate-900">{qrScans}</p>
+                    <p className="text-[11px] text-slate-500">Inícios de jornada no WhatsApp</p>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-1">
+                    <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+                      <span>CADASTROS VÁLIDOS</span>
+                      <Users className="h-4 w-4 text-[#044A52]" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-slate-900">{s?.registered_count || 0}</p>
+                    <p className="text-[11px] text-[#008C95] font-semibold">{regRate}% dos QR escaneados</p>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-1">
+                    <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+                      <span>OPT-IN LGPD</span>
+                      <ShieldCheck className="h-4 w-4 text-emerald-600" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-slate-900">{s?.lgpd_accepted_count || 0}</p>
+                    <p className="text-[11px] text-emerald-700 font-semibold">
+                      {lgpdRate}% de aceite · {s?.lgpd_declined_count || 0} recusas
+                    </p>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-1">
+                    <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+                      <span>APROVADOS</span>
+                      <CheckCircle2 className="h-4 w-4 text-emerald-600" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-emerald-700">{s?.approved_count || 0}</p>
+                    <p className="text-[11px] text-slate-500">
+                      <span className="font-semibold text-emerald-700">{approvalRate}%</span> s/ opt-in ·{' '}
+                      {s?.pending_count || 0} pend. · {s?.denied_count || 0} neg.
+                    </p>
+                  </div>
+
+                  <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-1">
+                    <div className="flex items-center justify-between text-xs text-slate-500 font-semibold">
+                      <span>LIMITE MÉDIO</span>
+                      <Wallet className="h-4 w-4 text-[#00B5B8]" />
+                    </div>
+                    <p className="text-2xl font-extrabold text-[#044A52]">
+                      R$ {Number(s?.avg_approved_limit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 0, maximumFractionDigits: 0 })}
+                    </p>
+                    <p className="text-[11px] text-slate-500">Média das propostas aprovadas</p>
+                  </div>
+                </div>
+
+                {/* Funil Etapa a Etapa + Abandono / Produto */}
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-7 bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+                    <div className="flex items-center justify-between">
+                      <div>
+                        <h3 className="text-sm font-bold text-slate-900">Funil da Jornada por Etapa</h3>
+                        <p className="text-xs text-slate-500">Avanço dos clientes desde a leitura do QR no caixa até a aprovação</p>
+                      </div>
+                    </div>
+
+                    <div className="space-y-3">
+                      {funnelStages.map((stage) => {
+                        const pct = qrScans > 0 ? Math.round((stage.value / qrScans) * 100) : 0;
+                        return (
+                          <div key={stage.label} className="space-y-1">
+                            <div className="flex items-center justify-between text-xs">
+                              <span className="font-semibold text-slate-700">{stage.label}</span>
+                              <span className="font-bold text-slate-900">
+                                {stage.value}{' '}
+                                <span className="text-slate-400 font-normal">({pct}%)</span>
+                              </span>
+                            </div>
+                            <div className="h-3 w-full bg-slate-100 rounded-full overflow-hidden">
+                              <div
+                                className={cn('h-full rounded-full transition-all duration-500', stage.color)}
+                                style={{ width: `${Math.max(pct, stage.value > 0 ? 4 : 0)}%` }}
+                              />
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+
+                    {/* Resumo de desfechos */}
+                    <div className="pt-3 border-t border-slate-100 grid grid-cols-3 gap-3 text-xs">
+                      <div className="p-2.5 rounded-lg bg-emerald-50 border border-emerald-200/70 flex items-center justify-between">
+                        <span className="text-emerald-800 font-medium flex items-center gap-1">
+                          <CheckCircle2 className="h-3.5 w-3.5" /> Aprovados
+                        </span>
+                        <strong className="text-emerald-900">{s?.approved_count || 0}</strong>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-amber-50 border border-amber-200/70 flex items-center justify-between">
+                        <span className="text-amber-800 font-medium flex items-center gap-1">
+                          <Clock className="h-3.5 w-3.5" /> Pendentes
+                        </span>
+                        <strong className="text-amber-900">{s?.pending_count || 0}</strong>
+                      </div>
+                      <div className="p-2.5 rounded-lg bg-slate-100 border border-slate-200 flex items-center justify-between">
+                        <span className="text-slate-700 font-medium flex items-center gap-1">
+                          <XCircle className="h-3.5 w-3.5" /> Negados
+                        </span>
+                        <strong className="text-slate-900">{s?.denied_count || 0}</strong>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Abandono por Etapa + Mix de Produtos */}
+                  <div className="lg:col-span-5 space-y-4">
+                    <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                          <CreditCard className="h-4 w-4 text-[#00B5B8]" />
+                          Preferência de Produto
+                        </h3>
+                      </div>
+                      <div className="grid grid-cols-2 gap-3">
+                        <div className="p-3 rounded-xl bg-[#044A52]/5 border border-[#044A52]/15">
+                          <p className="text-[11px] text-slate-500 font-medium">Cartão da Loja</p>
+                          <p className="text-xl font-extrabold text-[#044A52] mt-0.5">
+                            {s?.private_label_count || 0}
+                          </p>
+                        </div>
+                        <div className="p-3 rounded-xl bg-[#00B5B8]/10 border border-[#00B5B8]/25">
+                          <p className="text-[11px] text-slate-500 font-medium">Cartão de Crédito</p>
+                          <p className="text-xl font-extrabold text-[#007D82] mt-0.5">
+                            {s?.open_credit_count || 0}
+                          </p>
+                        </div>
+                      </div>
+                    </div>
+
+                    <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-3">
+                      <div className="flex items-center justify-between">
+                        <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                          <AlertTriangle className="h-4 w-4 text-amber-500" />
+                          Onde os Clientes Pararam / Abandonaram
+                        </h3>
+                        <Badge variant="outline" className="text-[10px]">
+                          {s?.abandoned_count || 0} abandonos 24h
+                        </Badge>
+                      </div>
+                      {!stats?.dropoffs_by_step || stats.dropoffs_by_step.length === 0 ? (
+                        <p className="text-xs text-slate-400 py-3">
+                          Nenhum abandono registrado no período selecionado.
+                        </p>
+                      ) : (
+                        <div className="space-y-2">
+                          {stats.dropoffs_by_step.slice(0, 6).map((item) => (
+                            <div
+                              key={item.step_id}
+                              className="flex items-center justify-between text-xs py-1.5 border-b border-slate-100 last:border-0"
+                            >
+                              <span className="text-slate-700 font-medium">
+                                {STEP_LABELS[item.step_id] || item.step_id}
+                              </span>
+                              <Badge variant="outline" className="bg-amber-50 text-amber-800 border-amber-200 text-[11px]">
+                                {item.qty}
+                              </Badge>
+                            </div>
+                          ))}
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                </div>
+
+                {/* Evolução Diária */}
+                {dailyChartData.length > 0 && (
+                  <div className="bg-white border border-slate-200 rounded-xl p-5 shadow-xs space-y-4">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">Evolução Diária de Captação</h3>
+                      <p className="text-xs text-slate-500">QR Codes escaneados vs. Opt-in LGPD vs. Aprovados por dia</p>
+                    </div>
+                    <div className="h-[240px] w-full">
+                      <ResponsiveContainer width="100%" height="100%">
+                        <BarChart data={dailyChartData}>
+                          <CartesianGrid strokeDasharray="3 3" stroke="#e2e8f0" />
+                          <XAxis dataKey="dayLabel" tick={{ fontSize: 11 }} />
+                          <YAxis allowDecimals={false} tick={{ fontSize: 11 }} />
+                          <Tooltip />
+                          <Legend wrapperStyle={{ fontSize: 12 }} />
+                          <Bar dataKey="qr_scans" name="QR Escaneados" fill="#044A52" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="lgpd_accepted" name="Opt-in LGPD" fill="#00B5B8" radius={[4, 4, 0, 0]} />
+                          <Bar dataKey="approved" name="Aprovados" fill="#10b981" radius={[4, 4, 0, 0]} />
+                        </BarChart>
+                      </ResponsiveContainer>
+                    </div>
+                  </div>
+                )}
+
+                {/* Comparativo entre Supermercados */}
+                <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                  <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900">Comparativo de Desempenho por Supermercado</h3>
+                      <p className="text-xs text-slate-500">
+                        Compare onde a parceria converte mais clientes em cartões aprovados
+                      </p>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="text-left px-4 py-3">Supermercado</th>
+                          <th className="text-left px-4 py-3">Parceria</th>
+                          <th className="text-right px-3 py-3">QR Escaneados</th>
+                          <th className="text-right px-3 py-3">Cadastros</th>
+                          <th className="text-right px-3 py-3">Opt-in LGPD</th>
+                          <th className="text-right px-3 py-3">Aprovados</th>
+                          <th className="text-right px-3 py-3">Pendentes</th>
+                          <th className="text-right px-3 py-3">Negados</th>
+                          <th className="text-right px-3 py-3">Limite Médio</th>
+                          <th className="text-right px-4 py-3">Conversão (QR→Aprov.)</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(stats?.by_merchant || []).map((m) => (
+                          <tr key={m.merchant_id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3 font-bold text-slate-900">{m.merchant_name}</td>
+                            <td className="px-4 py-3">
+                              {m.has_extra_benefit ? (
+                                <Badge className="bg-[#D4ED00] text-[#044A52] hover:bg-[#D4ED00] text-[10px] font-bold border-0 gap-1">
+                                  <Sparkles className="h-3 w-3" /> Benefício Extra
+                                </Badge>
+                              ) : (
+                                <Badge variant="outline" className="text-[10px]">
+                                  Padrão
+                                </Badge>
+                              )}
+                            </td>
+                            <td className="px-3 py-3 text-right font-semibold">{m.qr_scans}</td>
+                            <td className="px-3 py-3 text-right">{m.registered}</td>
+                            <td className="px-3 py-3 text-right">{m.lgpd_accepted}</td>
+                            <td className="px-3 py-3 text-right font-bold text-emerald-700">{m.approved}</td>
+                            <td className="px-3 py-3 text-right text-amber-700">{m.pending}</td>
+                            <td className="px-3 py-3 text-right text-slate-500">{m.denied}</td>
+                            <td className="px-3 py-3 text-right font-semibold text-[#044A52]">
+                              R$ {Number(m.avg_approved_limit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <Badge
+                                variant="outline"
+                                className="bg-[#00B5B8]/10 text-[#044A52] border-[#00B5B8]/40 font-bold text-[11px]"
+                              >
+                                {m.conversion_rate_pct}%
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              </>
+            )}
+          </TabsContent>
+
+          <TabsContent value="merchants" className="mt-0">
+            <CardMerchantsManager onChanged={() => setRefreshTick((t) => t + 1)} />
+          </TabsContent>
+        </Tabs>
+      </div>
+    </div>
+  );
+}

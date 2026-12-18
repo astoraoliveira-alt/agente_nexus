@@ -9,9 +9,18 @@ import { CampaignExecutiveView } from '@/components/dashboard/CampaignExecutiveV
 import { CreditCampaignFunnelView } from '@/components/dashboard/CreditCampaignFunnelView';
 import { ReengagementComparisonView } from '@/components/dashboard/ReengagementComparisonView';
 import { DailyFunnelStatusView } from '@/components/dashboard/DailyFunnelStatusView';
+import { CardAcquisitionDashboard } from '@/components/dashboard/CardAcquisitionDashboard';
+import { useApp } from '@/contexts/AppContext';
 
 export default function Index() {
+  const { currentTenant } = useApp();
   const queryClient = useQueryClient();
+
+  const isRetailCardTenant = Boolean(
+    (currentTenant as any)?.planDetails?.product_profile === 'retail_card' ||
+    (currentTenant as any)?.plan_details?.product_profile === 'retail_card' ||
+    currentTenant?.slug === 'afinz-cartao'
+  );
 
   const [refreshKey, setRefreshKey] = useState(0);
   const [isRefreshing, setIsRefreshing] = useState(false);
@@ -35,6 +44,14 @@ export default function Index() {
       setIsRefreshing(false);
     }, 400);
   };
+
+  if (isRetailCardTenant) {
+    return (
+      <MainLayout>
+        <CardAcquisitionDashboard />
+      </MainLayout>
+    );
+  }
 
   return (
     <MainLayout>
