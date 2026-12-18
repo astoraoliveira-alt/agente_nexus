@@ -38,6 +38,7 @@ import {
     AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { ContactStatsHeader } from '@/components/crm/ContactStatsHeader';
+import { CardJourneyContactsView } from '@/components/contacts/CardJourneyContactsView';
 import { useQueryClient } from '@tanstack/react-query';
 
 const HighlightText = ({ text, term }: { text: string; term?: string }) => {
@@ -256,6 +257,20 @@ const Contacts = () => {
         (c.identifier || '').toLowerCase().includes(searchTerm.toLowerCase()) ||
         (c.email || '').toLowerCase().includes(searchTerm.toLowerCase())
     );
+
+    const isRetailCardTenant = Boolean(
+        (currentTenant as any)?.planDetails?.product_profile === 'retail_card' ||
+        (currentTenant as any)?.plan_details?.product_profile === 'retail_card' ||
+        currentTenant?.slug === 'afinz-cartao'
+    );
+
+    if (isRetailCardTenant) {
+        return (
+            <MainLayout>
+                <CardJourneyContactsView />
+            </MainLayout>
+        );
+    }
 
     return (
         <MainLayout>

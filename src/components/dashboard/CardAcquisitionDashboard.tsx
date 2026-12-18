@@ -5,6 +5,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
 import { CardMerchantsManager } from './CardMerchantsManager';
+import { CardJourneyConfigEditor } from './CardJourneyConfigEditor';
 import {
   QrCode,
   Users,
@@ -20,6 +21,7 @@ import {
   CreditCard,
   Sparkles,
   Loader2,
+  Sliders,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -258,6 +260,13 @@ export function CardAcquisitionDashboard() {
               >
                 <Store className="w-4 h-4 text-[#044A52]" />
                 Mercados, Lojas &amp; QR Codes
+              </TabsTrigger>
+              <TabsTrigger
+                value="journey-config"
+                className="gap-2 px-4 py-2 text-xs font-bold data-[state=active]:bg-white data-[state=active]:text-[#044A52] data-[state=active]:shadow-sm rounded-lg"
+              >
+                <Sliders className="w-4 h-4 text-[#008C95]" />
+                Configuração da Jornada
               </TabsTrigger>
             </TabsList>
 
@@ -726,6 +735,10 @@ export function CardAcquisitionDashboard() {
 
           <TabsContent value="merchants" className="mt-0">
             <CardMerchantsManager onChanged={() => setRefreshTick((t) => t + 1)} />
+          </TabsContent>
+
+          <TabsContent value="journey-config" className="mt-0">
+            <CardJourneyConfigEditor />
           </TabsContent>
         </Tabs>
       </div>
