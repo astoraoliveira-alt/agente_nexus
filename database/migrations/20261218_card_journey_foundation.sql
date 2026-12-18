@@ -316,7 +316,7 @@ BEGIN
           "text": "Qual cartão você prefere solicitar?",
           "buttons": [
             { "id": "private_label", "title": "Cartão da Loja", "value": "private_label", "next": "confirm_data" },
-            { "id": "open_credit", "title": "Crédito Aberto", "value": "open_credit", "next": "confirm_data" },
+            { "id": "open_credit", "title": "Cartão de Crédito", "value": "open_credit", "next": "confirm_data" },
             { "id": "diff_help", "title": "Qual a diferença?", "next": "explain_difference" }
           ]
         },
@@ -324,10 +324,10 @@ BEGIN
           "id": "explain_difference",
           "label": "Explicação dos Produtos",
           "type": "buttons",
-          "text": "É bem simples:\n\n🛒 *Cartão da Loja (Private Label):* usado somente nas lojas do {{merchant.name}}, com o desconto do dia a dia.\n💳 *Crédito Aberto:* cartão de crédito comum, aceito em qualquer loja ou mercado que aceite a bandeira.\n\nQual você prefere?",
+          "text": "É bem simples:\n\n🛒 *Cartão da Loja (Private Label):* usado somente nas lojas do {{merchant.name}}, com o desconto do dia a dia.\n💳 *Cartão de Crédito:* cartão de crédito comum, aceito em qualquer loja ou mercado que aceite a bandeira.\n\nQual você prefere?",
           "buttons": [
             { "id": "private_label", "title": "Cartão da Loja", "value": "private_label", "save_as": "selected_product", "next": "confirm_data" },
-            { "id": "open_credit", "title": "Crédito Aberto", "value": "open_credit", "save_as": "selected_product", "next": "confirm_data" }
+            { "id": "open_credit", "title": "Cartão de Crédito", "value": "open_credit", "save_as": "selected_product", "next": "confirm_data" }
           ]
         },
         {

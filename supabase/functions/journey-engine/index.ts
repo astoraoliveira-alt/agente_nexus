@@ -96,7 +96,7 @@ function interpolateTemplate(
     leadCtx.selected_product === "private_label"
       ? `Cartão da Loja (${merchant.name})`
       : leadCtx.selected_product === "open_credit"
-      ? "Crédito Aberto"
+      ? "Cartão de Crédito"
       : "Não selecionado";
 
   const extraBenefitBlock =
