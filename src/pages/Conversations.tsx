@@ -4,6 +4,7 @@ import { ChevronLeft, ChevronRight } from 'lucide-react';
 import { MainLayout } from '@/components/layout/MainLayout';
 import { ConversationList } from '@/components/conversations/ConversationList';
 import { ChatArea } from '@/components/conversations/ChatArea';
+import { CardJourneyLeadBanner } from '@/components/conversations/CardJourneyLeadBanner';
 import { useApp } from '@/contexts/AppContext';
 import { Button } from '@/components/ui/button';
 import { cn } from '@/lib/utils';
@@ -159,11 +160,23 @@ export default function Conversations() {
           )}
         </Button>
 
-        {/* Chat Area */}
-        <ChatArea
-          conversation={selectedConversation}
-          highlightTerm={searchTerm}
-        />
+        {/* Chat Area (with isolated tenant-profile slot for retail_card / Afinz) */}
+        <div className="flex-1 flex flex-col min-w-0 h-full overflow-hidden">
+          {((currentTenant as any)?.planDetails?.product_profile === 'retail_card' ||
+            (currentTenant as any)?.plan_details?.product_profile === 'retail_card' ||
+            currentTenant?.slug === 'afinz-cartao') &&
+            currentTenant?.id &&
+            selectedConversation?.userId && (
+              <CardJourneyLeadBanner
+                tenantId={currentTenant.id}
+                phone={selectedConversation.userId}
+              />
+            )}
+          <ChatArea
+            conversation={selectedConversation}
+            highlightTerm={searchTerm}
+          />
+        </div>
       </div>
     </MainLayout>
   );

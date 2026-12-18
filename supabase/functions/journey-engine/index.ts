@@ -37,6 +37,14 @@ interface JourneyStep {
   transitions?: Record<string, string>;
 }
 
+interface CanonicalOutboundAction {
+  type: "text" | "buttons" | "flow";
+  text: string;
+  buttons?: Array<{ id: string; title: string }>;
+  cta_label?: string | null;
+  fields?: StepField[];
+}
+
 // ─── Server-side Validators (RN-03 — Zero business rules in frontend) ───
 function isValidCPF(raw: string): boolean {
   const digits = String(raw || "").replace(/\D/g, "");
@@ -146,6 +154,161 @@ function buildStepPrompt(step: JourneyStep, renderedText: string) {
   };
 }
 
+function promptToOutboundAction(prompt: ReturnType<typeof buildStepPrompt>): CanonicalOutboundAction {
+  if (prompt.type === "form") {
+    return {
+      type: "flow",
+      text: prompt.text,
+      cta_label: prompt.cta_label || "Preencher dados",
+      fields: prompt.fields,
+    };
+  }
+  if ((prompt.type === "buttons" || prompt.type === "lgpd_consent") && prompt.buttons.length > 0) {
+    return {
+      type: "buttons",
+      text: prompt.text,
+      buttons: prompt.buttons,
+    };
+  }
+  return { type: "text", text: prompt.text };
+}
+
+// ─── Production Persistence Helpers (conversations + messages + handoff_requests) ───
+async function ensureProductionConversation(
+  supabase: any,
+  tenantId: string,
+  phone: string,
+  agentId?: string | null,
+  userName?: string | null
+): Promise<string | null> {
+  const cleanPhone = String(phone || "").replace(/\D/g, "");
+  if (!cleanPhone) return null;
+
+  const { data: existing } = await supabase
+    .from("conversations")
+    .select("id")
+    .eq("tenant_id", tenantId)
+    .eq("user_identifier", cleanPhone)
+    .order("last_message_at", { ascending: false, nullsFirst: false })
+    .limit(1)
+    .maybeSingle();
+
+  const nowIso = new Date().toISOString();
+
+  if (existing?.id) {
+    await supabase
+      .from("conversations")
+      .update({
+        status: "ai_active",
+        last_message_at: nowIso,
+        updated_at: nowIso,
+        ...(userName ? { user_name: userName } : {}),
+      })
+      .eq("id", existing.id);
+    return existing.id;
+  }
+
+  let resolvedAgentId = agentId || null;
+  if (!resolvedAgentId) {
+    const { data: ag } = await supabase
+      .from("agents")
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("status", "active")
+      .limit(1)
+      .maybeSingle();
+    resolvedAgentId = ag?.id || null;
+  }
+
+  const { data: created, error } = await supabase
+    .from("conversations")
+    .insert({
+      tenant_id: tenantId,
+      agent_id: resolvedAgentId,
+      user_identifier: cleanPhone,
+      user_name: userName || cleanPhone,
+      channel: "whatsapp",
+      status: "ai_active",
+      last_message_at: nowIso,
+    })
+    .select("id")
+    .single();
+
+  if (error) {
+    console.error("Failed to create conversation:", error.message);
+    return null;
+  }
+  return created?.id || null;
+}
+
+async function persistProductionMessages(
+  supabase: any,
+  tenantId: string,
+  conversationId: string | null,
+  entries: Array<{ sender: "user" | "bot"; text: string }>
+) {
+  if (!conversationId || entries.length === 0) return;
+  const nowIso = new Date().toISOString();
+  const rows = entries.map((e) => ({
+    tenant_id: tenantId,
+    conversation_id: conversationId,
+    content: e.text,
+    direction: e.sender === "user" ? "inbound" : "outbound",
+    sender_type: e.sender === "user" ? "user" : "ai",
+    sender_name: e.sender === "user" ? "Cliente" : "Assistente Cartão",
+    message_type: "text",
+    status: "sent",
+    created_at: nowIso,
+  }));
+
+  const { error } = await supabase.from("messages").insert(rows);
+  if (error) {
+    console.error("Failed to persist production messages:", error.message);
+  } else {
+    const last = entries[entries.length - 1];
+    await supabase
+      .from("conversations")
+      .update({
+        last_message_at: nowIso,
+        last_message_direction: last.sender === "user" ? "inbound" : "outbound",
+        last_message_sender_type: last.sender === "user" ? "user" : "ai",
+        updated_at: nowIso,
+      })
+      .eq("id", conversationId);
+  }
+}
+
+async function createProductionHandoff(
+  supabase: any,
+  tenantId: string,
+  conversationId: string | null,
+  initialMessage: string,
+  metadata: Record<string, unknown>
+) {
+  if (!conversationId) return;
+  const { data: existing } = await supabase
+    .from("handoff_requests")
+    .select("id")
+    .eq("conversation_id", conversationId)
+    .in("status", ["pending", "active"])
+    .limit(1)
+    .maybeSingle();
+
+  if (existing?.id) return;
+
+  const { error } = await supabase.from("handoff_requests").insert({
+    tenant_id: tenantId,
+    conversation_id: conversationId,
+    status: "pending",
+    priority: "high",
+    initial_message: initialMessage,
+    metadata,
+  });
+  if (error) {
+    console.error("Failed to create handoff_request:", error.message);
+  }
+}
+
 function jsonResponse(payload: unknown, status = 200) {
   return new Response(JSON.stringify(payload), {
     status,
@@ -166,11 +329,17 @@ serve(async (req) => {
     const body = req.method === "GET" ? { action: "catalog" } : await req.json();
     const action = body.action || "catalog";
 
+    // ─── ACTION 0: EXPIRE ABANDONED 24H SESSIONS (RN-06) ───
+    if (action === "expire_abandoned") {
+      const { data: count, error } = await supabase.rpc("expire_abandoned_journey_sessions");
+      if (error) return jsonResponse({ ok: false, error: error.message }, 500);
+      return jsonResponse({ ok: true, abandoned_count: count || 0 });
+    }
+
     // ─── ACTION 1: CATALOG (Merchants, Stores & Active Journey Metadata) ───
     if (action === "catalog") {
       const requestedTenant = body.tenant_id || DAVOS_DEMO_TENANT_ID;
 
-      // Try requested tenant first; fallback to Davos demo tenant if none configured yet
       let tenantId = requestedTenant;
       let { data: merchants } = await supabase
         .from("card_merchants")
@@ -229,6 +398,8 @@ serve(async (req) => {
       const storeSlug = String(body.store_slug || "").trim();
       const mode = body.mode === "production" ? "production" : "prototype";
       const phone = String(body.phone || "5511999998888").replace(/\D/g, "");
+      const agentId = body.agent_id || null;
+      const incomingText = String(body.initial_text || "").trim();
       const mockDecision = ["approved", "pending", "denied"].includes(body.mock_decision)
         ? body.mock_decision
         : "approved";
@@ -281,12 +452,15 @@ serve(async (req) => {
         mock_limit: mockLimit,
       };
 
+      const userOpeningText = incomingText || store.whatsapp_prefill_text;
       const welcomeText = interpolateTemplate(entryStep.text, merchant, contextData, def);
+      const entryPrompt = buildStepPrompt(entryStep, welcomeText);
+
       const initialTranscript = [
         {
           id: crypto.randomUUID(),
           sender: "user",
-          text: store.whatsapp_prefill_text,
+          text: userOpeningText,
           timestamp: nowIso,
           step_id: "qr_open",
         },
@@ -296,9 +470,18 @@ serve(async (req) => {
           text: welcomeText,
           timestamp: nowIso,
           step_id: entryStep.id,
-          prompt: buildStepPrompt(entryStep, welcomeText),
+          prompt: entryPrompt,
         },
       ];
+
+      let conversationId: string | null = null;
+      if (mode === "production") {
+        conversationId = await ensureProductionConversation(supabase, tenantId, phone, agentId);
+        await persistProductionMessages(supabase, tenantId, conversationId, [
+          { sender: "user", text: userOpeningText },
+          { sender: "bot", text: welcomeText },
+        ]);
+      }
 
       const { data: session, error: sessErr } = await supabase
         .from("journey_sessions")
@@ -307,6 +490,7 @@ serve(async (req) => {
           journey_definition_id: def.id,
           merchant_id: merchant.id,
           store_id: store.id,
+          conversation_id: conversationId,
           mode,
           phone,
           current_step: entryStep.id,
@@ -322,7 +506,7 @@ serve(async (req) => {
         return jsonResponse({ ok: false, error: sessErr?.message || "Erro ao criar sessão" }, 500);
       }
 
-      const { data: lead, error: leadErr } = await supabase
+      const { data: lead } = await supabase
         .from("card_journey_leads")
         .insert({
           tenant_id: tenantId,
@@ -343,19 +527,17 @@ serve(async (req) => {
         .select("*")
         .single();
 
-      if (leadErr) {
-        console.error("Failed to insert card_journey_leads:", leadErr.message);
-      }
-
       return jsonResponse({
         ok: true,
         session_id: session.id,
+        conversation_id: conversationId,
         status: session.status,
         current_step: entryStep.id,
         current_step_label: entryStep.label,
         journey_version: def.version,
         messages: initialTranscript,
-        active_prompt: buildStepPrompt(entryStep, welcomeText),
+        active_prompt: entryPrompt,
+        outbound_actions: [promptToOutboundAction(entryPrompt)],
         lead_snapshot: lead || null,
       });
     }
@@ -377,16 +559,18 @@ serve(async (req) => {
         return jsonResponse({ ok: false, error: "Sessão não encontrada" }, 404);
       }
 
+      const isProd = session.mode === "production";
       const def = session.journey_definitions;
       const merchant = session.card_merchants;
       const steps: JourneyStep[] = Array.isArray(def.steps) ? def.steps : [];
       const currentStep = steps.find((s) => s.id === session.current_step);
       const contextData: Record<string, any> = { ...(session.context_data || {}) };
       const transcript: any[] = Array.isArray(session.transcript) ? [...session.transcript] : [];
+      const newPersistedEntries: Array<{ sender: "user" | "bot"; text: string }> = [];
+      const outboundActions: CanonicalOutboundAction[] = [];
       const nowIso = new Date().toISOString();
 
-      // Allow changing prototype mock decision mid-session (demo controls)
-      if (session.mode === "prototype") {
+      if (!isProd) {
         if (["approved", "pending", "denied"].includes(body.mock_decision)) {
           contextData.mock_decision = body.mock_decision;
         }
@@ -406,7 +590,6 @@ serve(async (req) => {
       const buttonId = String(body.button_id || "").trim();
       const formPayload = body.form_payload || {};
 
-      // If session already finished, inform politely
       if (session.status !== "active") {
         return jsonResponse({
           ok: true,
@@ -417,6 +600,7 @@ serve(async (req) => {
           journey_version: def.version,
           messages: transcript,
           active_prompt: null,
+          outbound_actions: [],
           lead_snapshot: existingLead || null,
         });
       }
@@ -427,23 +611,35 @@ serve(async (req) => {
         /\b(atendente|humano|falar com algu[eé]m|suporte|ajuda humana)\b/i.test(rawText);
 
       if (wantsHuman) {
-        transcript.push({
-          id: crypto.randomUUID(),
-          sender: "user",
-          text: rawText || "Falar com um atendente",
-          timestamp: nowIso,
-          step_id: session.current_step,
-        });
-
+        const userTxt = rawText || "Falar com um atendente";
         const handoffMsg =
           "Claro! 👤 Já estou chamando um atendente da nossa equipe para falar com você aqui mesmo neste WhatsApp. Só um instante!";
-        transcript.push({
-          id: crypto.randomUUID(),
-          sender: "bot",
-          text: handoffMsg,
-          timestamp: nowIso,
-          step_id: "handoff",
-        });
+
+        transcript.push(
+          { id: crypto.randomUUID(), sender: "user", text: userTxt, timestamp: nowIso, step_id: session.current_step },
+          { id: crypto.randomUUID(), sender: "bot", text: handoffMsg, timestamp: nowIso, step_id: "handoff" }
+        );
+        outboundActions.push({ type: "text", text: handoffMsg });
+
+        if (isProd) {
+          await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, [
+            { sender: "user", text: userTxt },
+            { sender: "bot", text: handoffMsg },
+          ]);
+          await createProductionHandoff(
+            supabase,
+            session.tenant_id,
+            session.conversation_id,
+            `Cliente solicitou atendente humano na jornada de cartão (${merchant?.name || "Mercado"}, etapa: ${session.current_step}).`,
+            {
+              source: "journey_engine",
+              merchant_name: merchant?.name,
+              current_step: session.current_step,
+              cpf: contextData.cpf || null,
+              full_name: contextData.full_name || null,
+            }
+          );
+        }
 
         await supabase
           .from("journey_sessions")
@@ -477,6 +673,7 @@ serve(async (req) => {
           journey_version: def.version,
           messages: transcript,
           active_prompt: null,
+          outbound_actions: outboundActions,
           lead_snapshot: updatedLead || existingLead,
         });
       }
@@ -487,30 +684,44 @@ serve(async (req) => {
 
       let nextStepId: string | null = null;
       const leadPatch: Record<string, any> = { updated_at: nowIso };
-      let validationErrors: Record<string, string> | null = null;
 
       // ─── STEP TYPE: FORM (Nome Completo + CPF — RN-03) ───
       if (currentStep.type === "form") {
-        if (inputType !== "form") {
-          // RN-05: Resposta fora de ordem — repete a etapa atual sem reiniciar cadastro
-          transcript.push({
-            id: crypto.randomUUID(),
-            sender: "user",
-            text: rawText || "(mensagem recebida)",
-            timestamp: nowIso,
-            step_id: currentStep.id,
-          });
+        // Fallback: if in production WhatsApp without Flow and user typed "Nome Completo, CPF" in free text
+        let resolvedFormPayload = { ...formPayload };
+        let resolvedAsForm = inputType === "form";
+
+        if (!resolvedAsForm && rawText) {
+          const cpfMatch = rawText.match(/\d{3}\.?\d{3}\.?\d{3}-?\d{2}/);
+          if (cpfMatch) {
+            const extractedCpf = cpfMatch[0].replace(/\D/g, "");
+            const extractedName = rawText.replace(cpfMatch[0], "").replace(/[,;\-\n]+/g, " ").trim();
+            if (extractedName.length >= 3) {
+              resolvedFormPayload = { full_name: extractedName, cpf: extractedCpf };
+              resolvedAsForm = true;
+            }
+          }
+        }
+
+        if (!resolvedAsForm) {
+          const userTxt = rawText || "(mensagem recebida)";
           const reminderText =
-            "Para seguirmos certinho, preciso que você clique no botão abaixo para preencher seu *Nome completo* e *CPF* (não perdemos nada do seu atendimento). 👇";
+            "Para seguirmos certinho, preciso que você clique no botão abaixo para preencher seu *Nome completo* e *CPF* (ou envie seu Nome completo e CPF aqui). 👇";
           const promptText = interpolateTemplate(currentStep.text, merchant, contextData, def);
-          transcript.push({
-            id: crypto.randomUUID(),
-            sender: "bot",
-            text: reminderText,
-            timestamp: nowIso,
-            step_id: currentStep.id,
-            prompt: buildStepPrompt(currentStep, promptText),
-          });
+          const promptObj = buildStepPrompt(currentStep, promptText);
+
+          transcript.push(
+            { id: crypto.randomUUID(), sender: "user", text: userTxt, timestamp: nowIso, step_id: currentStep.id },
+            { id: crypto.randomUUID(), sender: "bot", text: reminderText, timestamp: nowIso, step_id: currentStep.id, prompt: promptObj }
+          );
+          outboundActions.push(promptToOutboundAction({ ...promptObj, text: reminderText }));
+
+          if (isProd) {
+            await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, [
+              { sender: "user", text: userTxt },
+              { sender: "bot", text: reminderText },
+            ]);
+          }
 
           await supabase
             .from("journey_sessions")
@@ -525,14 +736,15 @@ serve(async (req) => {
             current_step_label: currentStep.label,
             journey_version: def.version,
             messages: transcript,
-            active_prompt: buildStepPrompt(currentStep, promptText),
+            active_prompt: promptObj,
+            outbound_actions: outboundActions,
             lead_snapshot: existingLead,
           });
         }
 
         const errors: Record<string, string> = {};
         for (const field of currentStep.fields || []) {
-          const val = String(formPayload[field.key] || "").trim();
+          const val = String(resolvedFormPayload[field.key] || "").trim();
           for (const validator of field.validators || []) {
             if (validator === "full_name" && !isValidFullName(val)) {
               errors[field.key] = "Informe seu nome e sobrenome completos.";
@@ -544,38 +756,52 @@ serve(async (req) => {
         }
 
         if (Object.keys(errors).length > 0) {
-          validationErrors = errors;
+          const errorSummary = Object.values(errors).join(" ");
+          const promptObj = buildStepPrompt(
+            currentStep,
+            interpolateTemplate(currentStep.text, merchant, contextData, def)
+          );
+          if (isProd) {
+            outboundActions.push(promptToOutboundAction({ ...promptObj, text: `⚠️ ${errorSummary}` }));
+          }
           return jsonResponse({
             ok: false,
-            validation_errors: validationErrors,
+            validation_errors: errors,
             session_id: session.id,
             status: session.status,
             current_step: currentStep.id,
             current_step_label: currentStep.label,
             journey_version: def.version,
             messages: transcript,
-            active_prompt: buildStepPrompt(
-              currentStep,
-              interpolateTemplate(currentStep.text, merchant, contextData, def)
-            ),
+            active_prompt: promptObj,
+            outbound_actions: outboundActions,
             lead_snapshot: existingLead,
           });
         }
 
-        const cleanName = String(formPayload.full_name || "").trim().replace(/\s+/g, " ");
-        const cleanCpf = String(formPayload.cpf || "").replace(/\D/g, "");
+        const cleanName = String(resolvedFormPayload.full_name || "").trim().replace(/\s+/g, " ");
+        const cleanCpf = String(resolvedFormPayload.cpf || "").replace(/\D/g, "");
         contextData.full_name = cleanName;
         contextData.cpf = cleanCpf;
         leadPatch.full_name = cleanName;
         leadPatch.cpf = cleanCpf;
 
+        const userSummary = `📋 Cadastro enviado:\n• Nome: ${cleanName}\n• CPF: ${maskCPF(cleanCpf)}`;
         transcript.push({
           id: crypto.randomUUID(),
           sender: "user",
-          text: `📋 Cadastro enviado:\n• Nome: ${cleanName}\n• CPF: ${maskCPF(cleanCpf)}`,
+          text: userSummary,
           timestamp: nowIso,
           step_id: currentStep.id,
         });
+        newPersistedEntries.push({ sender: "user", text: userSummary });
+
+        if (isProd && session.conversation_id) {
+          await supabase
+            .from("conversations")
+            .update({ user_name: cleanName, updated_at: nowIso })
+            .eq("id", session.conversation_id);
+        }
 
         nextStepId = currentStep.next || null;
       }
@@ -588,26 +814,35 @@ serve(async (req) => {
             (rawText && b.title.toLowerCase() === rawText.toLowerCase())
         );
 
+        const userLabel = matchedBtn ? matchedBtn.title : rawText || buttonId || "(resposta)";
         transcript.push({
           id: crypto.randomUUID(),
           sender: "user",
-          text: matchedBtn ? matchedBtn.title : rawText || buttonId || "(resposta)",
+          text: userLabel,
           timestamp: nowIso,
           step_id: currentStep.id,
         });
+        newPersistedEntries.push({ sender: "user", text: userLabel });
 
         if (!matchedBtn) {
-          // RN-05: Resposta fora de ordem — repete a pergunta atual sem perder o estado
           const currentPromptText = interpolateTemplate(currentStep.text, merchant, contextData, def);
           const repeatMsg = `Não entendi essa opção agora 😊 Vamos continuar da etapa atual:\n\n${currentPromptText}`;
+          const promptObj = buildStepPrompt(currentStep, currentPromptText);
+
           transcript.push({
             id: crypto.randomUUID(),
             sender: "bot",
             text: repeatMsg,
             timestamp: nowIso,
             step_id: currentStep.id,
-            prompt: buildStepPrompt(currentStep, currentPromptText),
+            prompt: promptObj,
           });
+          newPersistedEntries.push({ sender: "bot", text: repeatMsg });
+          outboundActions.push(promptToOutboundAction({ ...promptObj, text: repeatMsg }));
+
+          if (isProd) {
+            await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, newPersistedEntries);
+          }
 
           await supabase
             .from("journey_sessions")
@@ -622,12 +857,12 @@ serve(async (req) => {
             current_step_label: currentStep.label,
             journey_version: def.version,
             messages: transcript,
-            active_prompt: buildStepPrompt(currentStep, currentPromptText),
+            active_prompt: promptObj,
+            outbound_actions: outboundActions,
             lead_snapshot: existingLead,
           });
         }
 
-        // Save button value if configured
         const saveKey = matchedBtn.save_as || currentStep.save_as;
         if (saveKey && matchedBtn.value !== undefined) {
           contextData[saveKey] = matchedBtn.value;
@@ -665,7 +900,6 @@ serve(async (req) => {
         const rendered = interpolateTemplate(targetStep.text, merchant, contextData, def);
 
         if (targetStep.type === "api_call") {
-          // RN-02 Hard Guard: NEVER run credit analysis without accepted LGPD opt-in
           if (!contextData.lgpd_accepted || !contextData.lgpd_accepted_at) {
             return jsonResponse(
               { ok: false, error: "RN-02: Consulta bloqueada sem opt-in LGPD aceito." },
@@ -680,8 +914,9 @@ serve(async (req) => {
             timestamp: nowIso,
             step_id: targetStep.id,
           });
+          newPersistedEntries.push({ sender: "bot", text: rendered });
+          outboundActions.push({ type: "text", text: rendered });
 
-          // Prototype uses simulated decision; production will call promoter API adapter
           const decision: "approved" | "pending" | "denied" =
             contextData.mock_decision || "approved";
           const approvedLimit = decision === "approved" ? Number(contextData.mock_limit || 1850) : null;
@@ -704,6 +939,8 @@ serve(async (req) => {
             timestamp: nowIso,
             step_id: targetStep.id,
           });
+          newPersistedEntries.push({ sender: "bot", text: rendered });
+          outboundActions.push({ type: "text", text: rendered });
           newSessionStatus =
             targetStep.id === "closing_lgpd_declined" ? "declined_lgpd" : "completed";
           leadPatch.last_step_reached = targetStep.id;
@@ -711,7 +948,6 @@ serve(async (req) => {
           break;
         }
 
-        // Interactive step (buttons, form, lgpd_consent)
         const promptObj = buildStepPrompt(targetStep, rendered);
         transcript.push({
           id: crypto.randomUUID(),
@@ -721,9 +957,15 @@ serve(async (req) => {
           step_id: targetStep.id,
           prompt: promptObj,
         });
+        newPersistedEntries.push({ sender: "bot", text: rendered });
+        outboundActions.push(promptToOutboundAction(promptObj));
         leadPatch.last_step_reached = targetStep.id;
         activePrompt = promptObj;
         break;
+      }
+
+      if (isProd) {
+        await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, newPersistedEntries);
       }
 
       const finalStepId = targetStep?.id || session.current_step;
@@ -750,12 +992,14 @@ serve(async (req) => {
       return jsonResponse({
         ok: true,
         session_id: session.id,
+        conversation_id: session.conversation_id,
         status: newSessionStatus,
         current_step: finalStepId,
         current_step_label: targetStep?.label || finalStepId,
         journey_version: def.version,
         messages: transcript,
         active_prompt: activePrompt,
+        outbound_actions: outboundActions,
         lead_snapshot: updatedLead || existingLead,
       });
     }

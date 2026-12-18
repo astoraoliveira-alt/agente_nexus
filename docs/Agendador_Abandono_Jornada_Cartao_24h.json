@@ -1,0 +1,69 @@
+{
+  "name": "Agendador - Abandono 24h Jornada Cartão (RN-06)",
+  "nodes": [
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 * * * *"
+            }
+          ]
+        }
+      },
+      "id": "a2b3c4d5-2000-4000-8000-000000000001",
+      "name": "A cada 1 hora",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        -260,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "operation": "executeQuery",
+        "query": "SELECT public.expire_abandoned_journey_sessions() AS abandoned_count;",
+        "options": {}
+      },
+      "id": "a2b3c4d5-2000-4000-8000-000000000002",
+      "name": "Marcar Abandonos 24h",
+      "type": "n8n-nodes-base.postgres",
+      "typeVersion": 2.6,
+      "position": [
+        40,
+        0
+      ],
+      "credentials": {
+        "postgres": {
+          "id": "hEoMVTIOCtnU81ch",
+          "name": "Postgres account - Agentes IA supabase - west"
+        }
+      }
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "A cada 1 hora": {
+      "main": [
+        [
+          {
+            "node": "Marcar Abandonos 24h",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "America/Sao_Paulo"
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "tags": []
+}
