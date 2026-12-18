@@ -344,19 +344,20 @@ export default function CardJourneyPrototype() {
   return (
     <MainLayout>
       <div className="p-4 md:p-6 max-w-7xl mx-auto space-y-4">
-        {/* Top Header */}
-        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-card border border-border rounded-xl p-4 shadow-xs">
+        {/* Top Header — Identidade Visual Afinz (#044A52 + #00B5B8 + #D4ED00) */}
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 bg-gradient-to-r from-[#044A52] via-[#055861] to-[#007D82] text-white border border-[#00B5B8]/30 rounded-xl p-4 shadow-sm">
           <div>
-            <div className="flex items-center gap-2 flex-wrap">
-              <h1 className="text-lg font-bold tracking-tight text-foreground flex items-center gap-2">
-                <QrCode className="h-5 w-5 text-emerald-600" />
+            <div className="flex items-center gap-2.5 flex-wrap">
+              <img src="/afinz-logo-white.svg" alt="Afinz" className="h-6 object-contain" />
+              <span className="h-4 w-px bg-white/25 hidden sm:inline-block" />
+              <h1 className="text-base sm:text-lg font-bold tracking-tight text-white flex items-center gap-2">
                 Protótipo — Jornada Cartão no Caixa
               </h1>
-              <Badge variant="outline" className="bg-emerald-50 text-emerald-700 border-emerald-200 dark:bg-emerald-950/40 dark:text-emerald-300 text-[11px]">
+              <Badge className="bg-[#D4ED00] text-[#044A52] hover:bg-[#D4ED00] font-bold text-[11px] border-0">
                 Backend Config-Driven {journeyMeta ? `v${journeyMeta.version}` : ''}
               </Badge>
             </div>
-            <p className="text-xs text-muted-foreground mt-1">
+            <p className="text-xs text-white/80 mt-1">
               Passo 1: o caixa apenas convida e exibe o QR Code. Passo 2: ao clicar no QR, a jornada real executa via backend no WhatsApp.
             </p>
           </div>
@@ -366,7 +367,7 @@ export default function CardJourneyPrototype() {
               variant="outline"
               size="sm"
               onClick={() => setShowDemoControls((v) => !v)}
-              className="gap-1.5 text-xs"
+              className="gap-1.5 text-xs bg-white/10 hover:bg-white/20 text-white border-white/25"
             >
               <SlidersHorizontal className="h-3.5 w-3.5" />
               Controles Demo
@@ -378,14 +379,14 @@ export default function CardJourneyPrototype() {
               size="sm"
               onClick={() => setShowLeadPanel((v) => !v)}
               className={cn(
-                'gap-1.5 text-xs',
-                showLeadPanel && 'border-emerald-500 text-emerald-700 bg-emerald-50/50 dark:bg-emerald-950/30'
+                'gap-1.5 text-xs bg-white/10 hover:bg-white/20 text-white border-white/25',
+                showLeadPanel && 'bg-[#D4ED00] text-[#044A52] hover:bg-[#c5dc00] border-[#D4ED00] font-semibold'
               )}
             >
               <Database className="h-3.5 w-3.5" />
               Dados do Lead
               {leadSnapshot && (
-                <span className="h-2 w-2 rounded-full bg-emerald-500" />
+                <span className="h-2 w-2 rounded-full bg-[#D4ED00]" />
               )}
             </Button>
 
@@ -393,7 +394,7 @@ export default function CardJourneyPrototype() {
               variant="ghost"
               size="sm"
               onClick={resetSimulation}
-              className="gap-1.5 text-xs"
+              className="gap-1.5 text-xs text-white/85 hover:text-white hover:bg-white/15"
             >
               <RotateCcw className="h-3.5 w-3.5" />
               Reiniciar
@@ -482,7 +483,7 @@ export default function CardJourneyPrototype() {
           <div className={cn(showLeadPanel ? 'lg:col-span-4' : 'lg:col-span-5', 'bg-card border border-border rounded-2xl p-5 flex flex-col justify-between shadow-xs')}>
             <div className="space-y-4">
               <div className="flex items-center justify-between">
-                <Badge className="bg-slate-900 text-white dark:bg-slate-100 dark:text-slate-900 text-[11px] font-semibold">
+                <Badge className="bg-[#044A52] text-[#D4ED00] text-[11px] font-bold border-0">
                   PASSO 1 · CAIXA DO SUPERMERCADO
                 </Badge>
                 {selectedMerchant && (
@@ -525,7 +526,7 @@ export default function CardJourneyPrototype() {
                   <Button
                     size="lg"
                     onClick={() => setQrVisible(true)}
-                    className="bg-emerald-600 hover:bg-emerald-700 text-white font-semibold gap-2 shadow-sm"
+                    className="bg-[#00B5B8] hover:bg-[#009b9e] text-white font-bold gap-2 shadow-sm"
                   >
                     <QrCode className="h-4 w-4" />
                     Cliente disse sim: mostrar QR
@@ -537,7 +538,7 @@ export default function CardJourneyPrototype() {
                     type="button"
                     onClick={handleQrClickStart}
                     disabled={busy}
-                    className="group relative p-5 bg-white rounded-2xl border-2 border-emerald-500 shadow-md hover:shadow-lg hover:scale-[1.01] transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                    className="group relative p-5 bg-white rounded-2xl border-2 border-[#00B5B8] shadow-md hover:shadow-lg hover:scale-[1.01] transition-all cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#00B5B8]"
                     title="Clique no QR Code para iniciar a simulação no WhatsApp"
                   >
                     <QRCodeSVG
@@ -545,8 +546,9 @@ export default function CardJourneyPrototype() {
                       size={196}
                       level="M"
                       includeMargin={false}
+                      fgColor="#044A52"
                     />
-                    <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-center gap-1.5 text-xs font-bold text-emerald-700">
+                    <div className="mt-3 pt-2 border-t border-slate-100 flex items-center justify-center gap-1.5 text-xs font-bold text-[#044A52] bg-[#D4ED00]/30 rounded-lg py-1.5 px-2">
                       {busy ? (
                         <>
                           <Loader2 className="h-3.5 w-3.5 animate-spin" />
