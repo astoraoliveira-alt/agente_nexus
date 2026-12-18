@@ -11,7 +11,7 @@ import { cn } from '@/lib/utils';
 import { api } from '@/services/api';
 
 export default function Conversations() {
-  const { conversations, selectedConversation, setSelectedConversation, setConversations, fetchMessages, pinnedConversationIds, markConversationAsRead } = useApp();
+  const { currentTenant, conversations, selectedConversation, setSelectedConversation, setConversations, fetchMessages, pinnedConversationIds, markConversationAsRead } = useApp();
   const [searchParams, setSearchParams] = useSearchParams();
   const [isListCollapsed, setIsListCollapsed] = useState(false);
   const [searchTerm, setSearchTerm] = useState('');
