@@ -25,6 +25,7 @@ interface MerchantRow {
   tenant_id: string;
   name: string;
   code: string;
+  cnpj?: string | null;
   partnership_tier: string;
   has_extra_benefit: boolean;
   extra_benefit_text: string | null;
@@ -37,10 +38,26 @@ interface StoreRow {
   tenant_id: string;
   merchant_id: string;
   name: string;
+  cnpj?: string | null;
   qr_code_slug: string;
   whatsapp_number: string | null;
   whatsapp_prefill_text: string;
   is_active: boolean;
+}
+
+function formatCnpjDisplay(raw?: string | null) {
+  const d = String(raw || '').replace(/\D/g, '');
+  if (d.length !== 14) return raw || '';
+  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
+}
+
+function maskCnpjInput(raw: string) {
+  const d = raw.replace(/\D/g, '').slice(0, 14);
+  if (d.length <= 2) return d;
+  if (d.length <= 5) return `${d.slice(0, 2)}.${d.slice(2)}`;
+  if (d.length <= 8) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5)}`;
+  if (d.length <= 12) return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8)}`;
+  return `${d.slice(0, 2)}.${d.slice(2, 5)}.${d.slice(5, 8)}/${d.slice(8, 12)}-${d.slice(12)}`;
 }
 
 interface CardMerchantsManagerProps {
@@ -57,6 +74,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
   const [merchantModalOpen, setMerchantModalOpen] = useState(false);
   const [editingMerchant, setEditingMerchant] = useState<MerchantRow | null>(null);
   const [mName, setMName] = useState('');
+  const [mCnpj, setMCnpj] = useState('');
   const [mCode, setMCode] = useState('');
   const [mDiscount, setMDiscount] = useState('10% de desconto na sua próxima compra (até R$ 50,00)');
   const [mHasExtra, setMHasExtra] = useState(false);
@@ -66,6 +84,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
   // Store modal
   const [storeModalMerchant, setStoreModalMerchant] = useState<MerchantRow | null>(null);
   const [sName, setSName] = useState('');
+  const [sCnpj, setSCnpj] = useState('');
   const [sSlug, setSSlug] = useState('');
   const [sWhatsapp, setSWhatsapp] = useState('5511999990001');
   const [savingStore, setSavingStore] = useState(false);
@@ -106,6 +125,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
     if (m) {
       setEditingMerchant(m);
       setMName(m.name);
+      setMCnpj(m.cnpj ? formatCnpjDisplay(m.cnpj) : '');
       setMCode(m.code);
       setMDiscount(m.discount_rule);
       setMHasExtra(m.has_extra_benefit);
@@ -113,6 +133,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
     } else {
       setEditingMerchant(null);
       setMName('');
+      setMCnpj('');
       setMCode('');
       setMDiscount('10% de desconto na sua próxima compra (até R$ 50,00)');
       setMHasExtra(false);
@@ -125,9 +146,14 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
     e.preventDefault();
     if (!currentTenant?.id) return;
     const cleanName = mName.trim();
+    const cleanCnpj = mCnpj.replace(/\D/g, '');
     const cleanCode = (mCode.trim() || cleanName.toUpperCase().replace(/[^A-Z0-9]+/g, '-').slice(0, 18));
     if (!cleanName) {
       toast.error('Informe o nome do supermercado.');
+      return;
+    }
+    if (cleanCnpj && cleanCnpj.length !== 14) {
+      toast.error('O CNPJ do supermercado deve ter 14 dígitos.');
       return;
     }
 
@@ -138,6 +164,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
           .from('card_merchants')
           .update({
             name: cleanName,
+            cnpj: cleanCnpj || null,
             code: cleanCode,
             partnership_tier: mHasExtra ? 'profit' : 'standard',
             has_extra_benefit: mHasExtra,
@@ -152,6 +179,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
         const { error } = await supabase.from('card_merchants').insert({
           tenant_id: currentTenant.id,
           name: cleanName,
+          cnpj: cleanCnpj || null,
           code: cleanCode,
           partnership_tier: mHasExtra ? 'profit' : 'standard',
           has_extra_benefit: mHasExtra,
@@ -178,6 +206,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
     const prefix = merchant.code.replace(/[^A-Z0-9]/gi, '').slice(0, 4).toUpperCase() || 'LOJA';
     setStoreModalMerchant(merchant);
     setSName(`Loja ${String(existingCount + 1).padStart(2, '0')}`);
+    setSCnpj(merchant.cnpj ? formatCnpjDisplay(merchant.cnpj) : '');
     setSSlug(`AFZ-${prefix}-${nextNum}`);
     setSWhatsapp('5511999990001');
   };
@@ -186,9 +215,14 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
     e.preventDefault();
     if (!currentTenant?.id || !storeModalMerchant) return;
     const cleanName = sName.trim();
+    const cleanCnpj = sCnpj.replace(/\D/g, '');
     const cleanSlug = sSlug.trim().toUpperCase().replace(/[^A-Z0-9_-]/g, '');
     if (!cleanName || !cleanSlug) {
       toast.error('Informe o nome e o código da loja.');
+      return;
+    }
+    if (cleanCnpj && cleanCnpj.length !== 14) {
+      toast.error('O CNPJ da loja deve ter 14 dígitos.');
       return;
     }
 
@@ -199,6 +233,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
         tenant_id: currentTenant.id,
         merchant_id: storeModalMerchant.id,
         name: cleanName,
+        cnpj: cleanCnpj || storeModalMerchant.cnpj || null,
         qr_code_slug: cleanSlug,
         whatsapp_number: sWhatsapp.replace(/\D/g, '') || '5511999990001',
         whatsapp_prefill_text: prefill,
@@ -292,6 +327,11 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
                           </Badge>
                         )}
                       </div>
+                      {merchant.cnpj && (
+                        <p className="text-[11px] text-slate-500 font-mono">
+                          CNPJ Matriz: {formatCnpjDisplay(merchant.cnpj)}
+                        </p>
+                      )}
                       <p className="text-xs text-slate-600">
                         <strong>Desconto no caixa:</strong> {merchant.discount_rule}
                       </p>
@@ -345,7 +385,8 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
                                 {st.name}
                               </p>
                               <p className="text-[11px] text-slate-500 font-mono">
-                                Código: {st.qr_code_slug}
+                                QR: {st.qr_code_slug}
+                                {st.cnpj ? ` · CNPJ: ${formatCnpjDisplay(st.cnpj)}` : ''}
                               </p>
                             </div>
                             <Button
@@ -396,14 +437,25 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
                   required
                 />
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Código Interno</Label>
-                <Input
-                  value={mCode}
-                  onChange={(e) => setMCode(e.target.value.toUpperCase())}
-                  placeholder="Ex: BOM-PRECO"
-                  className="h-9 text-xs font-mono"
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <Label className="text-xs">CNPJ (Matriz)</Label>
+                  <Input
+                    value={mCnpj}
+                    onChange={(e) => setMCnpj(maskCnpjInput(e.target.value))}
+                    placeholder="00.000.000/0001-00"
+                    className="h-9 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Sigla / Código Curto</Label>
+                  <Input
+                    value={mCode}
+                    onChange={(e) => setMCode(e.target.value.toUpperCase())}
+                    placeholder="Ex: BOM-PRECO"
+                    className="h-9 text-xs font-mono"
+                  />
+                </div>
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Regra de Desconto na Próxima Compra</Label>
@@ -480,14 +532,25 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
                   required
                 />
               </div>
-              <div className="space-y-1">
-                <Label className="text-xs">Código do QR Code (único)</Label>
-                <Input
-                  value={sSlug}
-                  onChange={(e) => setSSlug(e.target.value.toUpperCase())}
-                  className="h-9 text-xs font-mono"
-                  required
-                />
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="space-y-1">
+                  <Label className="text-xs">CNPJ da Filial</Label>
+                  <Input
+                    value={sCnpj}
+                    onChange={(e) => setSCnpj(maskCnpjInput(e.target.value))}
+                    placeholder="00.000.000/0002-00"
+                    className="h-9 text-xs font-mono"
+                  />
+                </div>
+                <div className="space-y-1">
+                  <Label className="text-xs">Código Curto do QR Code</Label>
+                  <Input
+                    value={sSlug}
+                    onChange={(e) => setSSlug(e.target.value.toUpperCase())}
+                    className="h-9 text-xs font-mono"
+                    required
+                  />
+                </div>
               </div>
               <div className="space-y-1">
                 <Label className="text-xs">Número WhatsApp Oficial (DDI + DDD + Número)</Label>

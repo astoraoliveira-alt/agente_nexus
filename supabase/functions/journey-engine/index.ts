@@ -601,7 +601,9 @@ serve(async (req) => {
       const contextData: Record<string, any> = {
         store_slug: store.qr_code_slug,
         store_name: store.name,
+        store_cnpj: store.cnpj || merchant.cnpj || null,
         merchant_name: merchant.name,
+        merchant_cnpj: merchant.cnpj || null,
         has_extra_benefit: merchant.has_extra_benefit,
         mock_decision: mockDecision,
         mock_limit: mockLimit,
@@ -679,7 +681,9 @@ serve(async (req) => {
           metadata: {
             qr_code_slug: store.qr_code_slug,
             store_name: store.name,
+            store_cnpj: store.cnpj || merchant.cnpj || null,
             merchant_name: merchant.name,
+            merchant_cnpj: merchant.cnpj || null,
             journey_version: def.version,
           },
         })
