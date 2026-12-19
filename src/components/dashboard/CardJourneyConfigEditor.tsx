@@ -9,6 +9,9 @@ import {
   Loader2,
   Sliders,
   CheckCircle2,
+  ClipboardList,
+  MousePointerClick,
+  GitBranch,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -25,6 +28,13 @@ interface EditableButton {
   next: string;
 }
 
+interface EditableField {
+  key: string;
+  label: string;
+  placeholder?: string;
+  validators?: string[];
+}
+
 interface EditableStep {
   id: string;
   label: string;
@@ -33,7 +43,7 @@ interface EditableStep {
   cta_label?: string;
   save_as?: string;
   buttons?: EditableButton[];
-  fields?: any[];
+  fields?: EditableField[];
   next?: string;
   transitions?: Record<string, string>;
 }
@@ -49,6 +59,19 @@ interface JourneyDefinitionRow {
   lgpd_text: string;
   steps: EditableStep[];
 }
+
+const LEAD_SAVE_FIELDS = [
+  { value: '', label: 'Não salvar em campo específico' },
+  { value: 'selected_product', label: 'Cartão escolhido (selected_product)' },
+  { value: 'income_bracket', label: 'Faixa de renda (income_bracket)' },
+  { value: 'has_credit_card', label: 'Já possui cartão (has_credit_card)' },
+];
+
+const FIELD_VALIDATORS = [
+  { value: '', label: 'Texto livre (sem validação especial)' },
+  { value: 'full_name', label: 'Nome e sobrenome obrigatórios' },
+  { value: 'cpf', label: 'CPF válido (11 dígitos)' },
+];
 
 export function CardJourneyConfigEditor() {
   const { currentTenant } = useApp();
@@ -98,6 +121,59 @@ export function CardJourneyConfigEditor() {
     setSteps((prev) => prev.map((s, i) => (i === idx ? { ...s, ...patch } : s)));
   };
 
+  const handleChangeStepType = (idx: number, newType: EditableStep['type']) => {
+    const current = steps[idx];
+    const fallbackNext = steps[Math.min(idx + 1, steps.length - 1)]?.id || current.id;
+    const patch: Partial<EditableStep> = { type: newType };
+
+    if ((newType === 'buttons' || newType === 'lgpd_consent') && (!current.buttons || current.buttons.length === 0)) {
+      patch.buttons =
+        newType === 'lgpd_consent'
+          ? [
+              { id: 'lgpd_accept', title: 'Aceito e autorizo', next: fallbackNext },
+              { id: 'lgpd_decline', title: 'Não autorizo', next: 'closing_lgpd_declined' },
+            ]
+          : [{ id: `btn_${Date.now()}`, title: 'Continuar', next: fallbackNext }];
+    }
+
+    if (newType === 'form') {
+      if (!current.cta_label) patch.cta_label = 'Preencher formulário';
+      if (!current.next) patch.next = fallbackNext;
+      if (!current.fields || current.fields.length === 0) {
+        patch.fields = [
+          { key: 'full_name', label: 'Nome completo', placeholder: 'Ex: Maria da Silva', validators: ['full_name'] },
+        ];
+      }
+    }
+
+    if (newType === 'api_call' && !current.transitions) {
+      patch.transitions = {
+        approved: 'result_approved',
+        pending: 'result_pending',
+        denied: 'result_denied',
+      };
+    }
+
+    updateStepField(idx, patch);
+  };
+
+  // ─── Buttons CRUD ───
+  const addButton = (stepIdx: number) => {
+    const current = steps[stepIdx];
+    const existing = current.buttons || [];
+    const defaultNext = steps[Math.min(stepIdx + 1, steps.length - 1)]?.id || current.id;
+    updateStepField(stepIdx, {
+      buttons: [
+        ...existing,
+        {
+          id: `btn_${Date.now()}`,
+          title: `Opção ${existing.length + 1}`,
+          next: defaultNext,
+        },
+      ],
+    });
+  };
+
   const updateButton = (stepIdx: number, btnIdx: number, patch: Partial<EditableButton>) => {
     setSteps((prev) =>
       prev.map((s, i) => {
@@ -109,6 +185,57 @@ export function CardJourneyConfigEditor() {
     );
   };
 
+  const removeButton = (stepIdx: number, btnIdx: number) => {
+    const current = steps[stepIdx];
+    const btns = (current.buttons || []).filter((_, i) => i !== btnIdx);
+    updateStepField(stepIdx, { buttons: btns });
+  };
+
+  // ─── Form Fields CRUD ───
+  const addFormField = (stepIdx: number) => {
+    const current = steps[stepIdx];
+    const existing = current.fields || [];
+    updateStepField(stepIdx, {
+      fields: [
+        ...existing,
+        {
+          key: `campo_${existing.length + 1}`,
+          label: `Novo Campo ${existing.length + 1}`,
+          placeholder: 'Digite aqui...',
+          validators: [],
+        },
+      ],
+    });
+  };
+
+  const updateFormField = (stepIdx: number, fieldIdx: number, patch: Partial<EditableField>) => {
+    setSteps((prev) =>
+      prev.map((s, i) => {
+        if (i !== stepIdx) return s;
+        const fields = [...(s.fields || [])];
+        fields[fieldIdx] = { ...fields[fieldIdx], ...patch };
+        return { ...s, fields };
+      })
+    );
+  };
+
+  const removeFormField = (stepIdx: number, fieldIdx: number) => {
+    const current = steps[stepIdx];
+    const fields = (current.fields || []).filter((_, i) => i !== fieldIdx);
+    updateStepField(stepIdx, { fields });
+  };
+
+  // ─── API Transitions ───
+  const updateTransition = (stepIdx: number, outcomeKey: string, targetStepId: string) => {
+    const current = steps[stepIdx];
+    updateStepField(stepIdx, {
+      transitions: {
+        ...(current.transitions || {}),
+        [outcomeKey]: targetStepId,
+      },
+    });
+  };
+
   const addStep = () => {
     const newId = `etapa_custom_${steps.length + 1}`;
     const newStep: EditableStep = {
@@ -116,7 +243,7 @@ export function CardJourneyConfigEditor() {
       label: `Nova Etapa ${steps.length + 1}`,
       type: 'buttons',
       text: 'Escreva aqui a mensagem exibida ao cliente nesta etapa.',
-      buttons: [{ id: `btn_${Date.now()}`, title: 'Continuar', next: 'confirm_data' }],
+      buttons: [{ id: `btn_${Date.now()}`, title: 'Continuar', next: steps[0]?.id || newId }],
     };
     setSteps((prev) => [...prev, newStep]);
     setSelectedStepIdx(steps.length);
@@ -146,7 +273,7 @@ export function CardJourneyConfigEditor() {
         .eq('id', def.id);
 
       if (error) throw error;
-      toast.success('Jornada atualizada! As mudanças já valem imediatamente no WhatsApp e na Simulação.');
+      toast.success('Jornada atualizada! As mudanças já valem imediatamente na Simulação e no WhatsApp.');
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao salvar configuração da jornada.');
     } finally {
@@ -177,10 +304,10 @@ export function CardJourneyConfigEditor() {
         <div>
           <h2 className="text-base font-bold text-slate-900 flex items-center gap-2">
             <Sliders className="h-4 w-4 text-[#00B5B8]" />
-            Editor de Etapas e Textos da Jornada
+            Editor de Etapas, Botões e Formulários da Jornada
           </h2>
           <p className="text-xs text-slate-500">
-            Ajuste textos, botões, ordem das etapas ou o termo LGPD em tempo real — sem precisar de publicação técnica.
+            Configure textos, botões de escolha, campos de formulário, desvios e o termo LGPD em tempo real — sem deploy.
           </p>
         </div>
 
@@ -235,7 +362,7 @@ export function CardJourneyConfigEditor() {
 
       {/* Editor Master-Detail de Etapas */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-3 shadow-xs space-y-1 max-h-[540px] overflow-y-auto">
+        <div className="lg:col-span-4 bg-white border border-slate-200 rounded-xl p-3 shadow-xs space-y-1 max-h-[680px] overflow-y-auto">
           <p className="text-[10px] font-bold uppercase tracking-wider text-slate-400 px-2 pb-1">
             Etapas da Jornada ({steps.length})
           </p>
@@ -258,7 +385,15 @@ export function CardJourneyConfigEditor() {
                   idx === selectedStepIdx ? 'bg-white/20 text-[#D4ED00]' : 'bg-slate-100 text-slate-500'
                 }`}
               >
-                {step.type}
+                {step.type === 'buttons'
+                  ? 'Botões'
+                  : step.type === 'form'
+                  ? 'Formulário'
+                  : step.type === 'lgpd_consent'
+                  ? 'LGPD'
+                  : step.type === 'api_call'
+                  ? 'Análise'
+                  : 'Final'}
               </span>
             </button>
           ))}
@@ -270,7 +405,7 @@ export function CardJourneyConfigEditor() {
               <div className="flex items-center justify-between border-b border-slate-100 pb-3">
                 <div>
                   <h3 className="text-sm font-bold text-slate-900">{activeStep.label}</h3>
-                  <p className="text-[11px] text-slate-400 font-mono">ID: {activeStep.id}</p>
+                  <p className="text-[11px] text-slate-400 font-mono">Identificador: {activeStep.id}</p>
                 </div>
                 <Button
                   variant="ghost"
@@ -297,15 +432,15 @@ export function CardJourneyConfigEditor() {
                   <select
                     value={activeStep.type}
                     onChange={(e) =>
-                      updateStepField(selectedStepIdx, { type: e.target.value as EditableStep['type'] })
+                      handleChangeStepType(selectedStepIdx, e.target.value as EditableStep['type'])
                     }
                     className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
                   >
                     <option value="buttons">Botões de Escolha</option>
-                    <option value="form">Formulário (Nome + CPF)</option>
+                    <option value="form">Formulário (Campos Estruturados)</option>
                     <option value="lgpd_consent">Consentimento LGPD</option>
-                    <option value="api_call">Consulta / Análise</option>
-                    <option value="terminal">Mensagem Final</option>
+                    <option value="api_call">Consulta / Análise de Crédito</option>
+                    <option value="terminal">Mensagem Final (Encerramento)</option>
                   </select>
                 </div>
               </div>
@@ -315,7 +450,7 @@ export function CardJourneyConfigEditor() {
                 <Textarea
                   value={activeStep.text}
                   onChange={(e) => updateStepField(selectedStepIdx, { text: e.target.value })}
-                  rows={5}
+                  rows={4}
                   className="text-xs leading-relaxed"
                 />
                 <p className="text-[10px] text-slate-400">
@@ -325,26 +460,270 @@ export function CardJourneyConfigEditor() {
                 </p>
               </div>
 
-              {activeStep.buttons && activeStep.buttons.length > 0 && (
-                <div className="space-y-2 pt-2 border-t border-slate-100">
-                  <Label className="text-xs font-bold">Botões e Próxima Etapa</Label>
+              {/* ─── CONFIGURAÇÃO: BOTÕES DE ESCOLHA / LGPD ─── */}
+              {(activeStep.type === 'buttons' || activeStep.type === 'lgpd_consent') && (
+                <div className="space-y-3 pt-3 border-t border-slate-100">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <div>
+                      <Label className="text-xs font-bold flex items-center gap-1.5 text-[#044A52]">
+                        <MousePointerClick className="h-3.5 w-3.5 text-[#00B5B8]" />
+                        Botões e Ações ({(activeStep.buttons || []).length})
+                      </Label>
+                      <p className="text-[11px] text-slate-400">
+                        No WhatsApp oficial, recomenda-se até 3 botões por mensagem.
+                      </p>
+                    </div>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => addButton(selectedStepIdx)}
+                      className="h-7 text-[11px] gap-1 border-[#00B5B8]/50 text-[#044A52]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Adicionar Botão
+                    </Button>
+                  </div>
+
+                  {/* Campo global opcional onde salvar a escolha */}
+                  {activeStep.type === 'buttons' && (
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-slate-600">
+                        Salvar escolha do cliente no cadastro do lead (opcional)
+                      </Label>
+                      <select
+                        value={activeStep.save_as || ''}
+                        onChange={(e) =>
+                          updateStepField(selectedStepIdx, { save_as: e.target.value || undefined })
+                        }
+                        className="w-full h-8 rounded-md border border-input bg-background px-2.5 text-xs"
+                      >
+                        {LEAD_SAVE_FIELDS.map((f) => (
+                          <option key={f.value} value={f.value}>
+                            {f.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  )}
+
                   <div className="space-y-2">
-                    {activeStep.buttons.map((btn, bIdx) => (
-                      <div key={btn.id} className="grid grid-cols-1 sm:grid-cols-2 gap-2 items-center">
-                        <Input
-                          value={btn.title}
-                          onChange={(e) => updateButton(selectedStepIdx, bIdx, { title: e.target.value })}
-                          placeholder="Texto do botão"
-                          className="h-8 text-xs"
-                        />
+                    {(activeStep.buttons || []).map((btn, bIdx) => (
+                      <div
+                        key={btn.id}
+                        className="p-2.5 rounded-lg bg-slate-50 border border-slate-200/80 space-y-2"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                          <div className="sm:col-span-5">
+                            <Label className="text-[10px] text-slate-500">Texto do botão</Label>
+                            <Input
+                              value={btn.title}
+                              onChange={(e) => updateButton(selectedStepIdx, bIdx, { title: e.target.value })}
+                              placeholder="Ex: Sim, quero começar"
+                              className="h-8 text-xs bg-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-6">
+                            <Label className="text-[10px] text-slate-500">Ao clicar, ir para etapa</Label>
+                            <select
+                              value={btn.next}
+                              onChange={(e) => updateButton(selectedStepIdx, bIdx, { next: e.target.value })}
+                              className="w-full h-8 rounded-md border border-input bg-white px-2 text-xs"
+                            >
+                              {steps.map((sOpt) => (
+                                <option key={sOpt.id} value={sOpt.id}>
+                                  {sOpt.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-1 flex justify-end pt-3">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => removeButton(selectedStepIdx, bIdx)}
+                              className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                              title="Remover botão"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        {activeStep.save_as && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                            <div>
+                              <Label className="text-[10px] text-slate-500">
+                                Valor salvo em <code>{activeStep.save_as}</code>
+                              </Label>
+                              <Input
+                                value={btn.value !== undefined ? String(btn.value) : ''}
+                                onChange={(e) => {
+                                  const raw = e.target.value;
+                                  const parsed =
+                                    raw === 'true' ? true : raw === 'false' ? false : raw;
+                                  updateButton(selectedStepIdx, bIdx, { value: parsed });
+                                }}
+                                placeholder="Ex: private_label, ate_1500, true"
+                                className="h-7 text-[11px] font-mono bg-white"
+                              />
+                            </div>
+                          </div>
+                        )}
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* ─── CONFIGURAÇÃO: FORMULÁRIO (CAMPOS + BOTÃO CTA + PRÓXIMA ETAPA) ─── */}
+              {activeStep.type === 'form' && (
+                <div className="space-y-3 pt-3 border-t border-slate-100">
+                  <div className="flex items-center justify-between flex-wrap gap-2">
+                    <Label className="text-xs font-bold flex items-center gap-1.5 text-[#044A52]">
+                      <ClipboardList className="h-3.5 w-3.5 text-[#00B5B8]" />
+                      Configuração do Formulário ({(activeStep.fields || []).length} campos)
+                    </Label>
+                    <Button
+                      type="button"
+                      variant="outline"
+                      size="sm"
+                      onClick={() => addFormField(selectedStepIdx)}
+                      className="h-7 text-[11px] gap-1 border-[#00B5B8]/50 text-[#044A52]"
+                    >
+                      <Plus className="h-3 w-3" />
+                      Adicionar Campo
+                    </Button>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Texto do botão que abre o formulário</Label>
+                      <Input
+                        value={activeStep.cta_label || ''}
+                        onChange={(e) => updateStepField(selectedStepIdx, { cta_label: e.target.value })}
+                        placeholder="Ex: Preencher Nome e CPF"
+                        className="h-8 text-xs"
+                      />
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px]">Após enviar o formulário, ir para</Label>
+                      <select
+                        value={activeStep.next || ''}
+                        onChange={(e) => updateStepField(selectedStepIdx, { next: e.target.value })}
+                        className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
+                      >
+                        {steps.map((sOpt) => (
+                          <option key={sOpt.id} value={sOpt.id}>
+                            {sOpt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                  </div>
+
+                  <div className="space-y-2">
+                    {(activeStep.fields || []).map((field, fIdx) => (
+                      <div
+                        key={`${field.key}-${fIdx}`}
+                        className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 space-y-2"
+                      >
+                        <div className="grid grid-cols-1 sm:grid-cols-12 gap-2 items-center">
+                          <div className="sm:col-span-4">
+                            <Label className="text-[10px] text-slate-500">Rótulo exibido ao cliente</Label>
+                            <Input
+                              value={field.label}
+                              onChange={(e) => updateFormField(selectedStepIdx, fIdx, { label: e.target.value })}
+                              placeholder="Ex: Nome completo"
+                              className="h-8 text-xs bg-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-3">
+                            <Label className="text-[10px] text-slate-500">Chave do campo</Label>
+                            <Input
+                              value={field.key}
+                              onChange={(e) =>
+                                updateFormField(selectedStepIdx, fIdx, {
+                                  key: e.target.value.toLowerCase().replace(/[^a-z0-9_]/g, ''),
+                                })
+                              }
+                              placeholder="Ex: full_name"
+                              className="h-8 text-xs font-mono bg-white"
+                            />
+                          </div>
+                          <div className="sm:col-span-4">
+                            <Label className="text-[10px] text-slate-500">Validação automática</Label>
+                            <select
+                              value={(field.validators && field.validators[0]) || ''}
+                              onChange={(e) =>
+                                updateFormField(selectedStepIdx, fIdx, {
+                                  validators: e.target.value ? [e.target.value] : [],
+                                })
+                              }
+                              className="w-full h-8 rounded-md border border-input bg-white px-2 text-xs"
+                            >
+                              {FIELD_VALIDATORS.map((v) => (
+                                <option key={v.value} value={v.value}>
+                                  {v.label}
+                                </option>
+                              ))}
+                            </select>
+                          </div>
+                          <div className="sm:col-span-1 flex justify-end pt-3">
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="icon"
+                              onClick={() => removeFormField(selectedStepIdx, fIdx)}
+                              className="h-8 w-8 text-rose-500 hover:text-rose-700 hover:bg-rose-50"
+                              title="Remover campo"
+                            >
+                              <Trash2 className="h-3.5 w-3.5" />
+                            </Button>
+                          </div>
+                        </div>
+
+                        <div>
+                          <Label className="text-[10px] text-slate-500">Texto de exemplo (placeholder)</Label>
+                          <Input
+                            value={field.placeholder || ''}
+                            onChange={(e) =>
+                              updateFormField(selectedStepIdx, fIdx, { placeholder: e.target.value })
+                            }
+                            placeholder="Ex: 000.000.000-00"
+                            className="h-7 text-[11px] bg-white"
+                          />
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {/* ─── CONFIGURAÇÃO: CONSULTA / ANÁLISE DE CRÉDITO (DESVIOS DE RESULTADO) ─── */}
+              {activeStep.type === 'api_call' && (
+                <div className="space-y-3 pt-3 border-t border-slate-100">
+                  <Label className="text-xs font-bold flex items-center gap-1.5 text-[#044A52]">
+                    <GitBranch className="h-3.5 w-3.5 text-[#00B5B8]" />
+                    Direcionamento por Resultado da Análise
+                  </Label>
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                    {([
+                      { key: 'approved', label: 'Se Aprovado →' },
+                      { key: 'pending', label: 'Se Em Análise (Pendente) →' },
+                      { key: 'denied', label: 'Se Não Aprovado (Negado) →' },
+                    ] as const).map((item) => (
+                      <div key={item.key} className="space-y-1">
+                        <Label className="text-[11px] text-slate-600">{item.label}</Label>
                         <select
-                          value={btn.next}
-                          onChange={(e) => updateButton(selectedStepIdx, bIdx, { next: e.target.value })}
-                          className="h-8 rounded-md border border-input bg-background px-2 text-xs"
+                          value={activeStep.transitions?.[item.key] || ''}
+                          onChange={(e) => updateTransition(selectedStepIdx, item.key, e.target.value)}
+                          className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
                         >
                           {steps.map((sOpt) => (
                             <option key={sOpt.id} value={sOpt.id}>
-                              Ir para: {sOpt.label}
+                              {sOpt.label}
                             </option>
                           ))}
                         </select>
