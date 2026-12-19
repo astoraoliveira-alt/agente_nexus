@@ -154,6 +154,131 @@ function buildStepPrompt(step: JourneyStep, renderedText: string) {
   };
 }
 
+// ─── Hybrid AI Side-Question Answering (OpenAI + Gemini with Auto-Routing) ───
+async function callOpenAI(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userQuestion: string
+): Promise<string | null> {
+  try {
+    const res = await fetch("https://api.openai.com/v1/chat/completions", {
+      method: "POST",
+      headers: {
+        Authorization: `Bearer ${apiKey}`,
+        "Content-Type": "application/json",
+      },
+      body: JSON.stringify({
+        model: model || "gpt-4o-mini",
+        temperature: 0.2,
+        max_tokens: 180,
+        messages: [
+          { role: "system", content: systemPrompt },
+          { role: "user", content: userQuestion },
+        ],
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const txt = data?.choices?.[0]?.message?.content?.trim();
+    return txt || null;
+  } catch {
+    return null;
+  }
+}
+
+async function callGemini(
+  apiKey: string,
+  model: string,
+  systemPrompt: string,
+  userQuestion: string
+): Promise<string | null> {
+  try {
+    const m = model || "gemini-2.0-flash";
+    const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(m)}:generateContent?key=${encodeURIComponent(apiKey)}`;
+    const res = await fetch(url, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        system_instruction: { parts: [{ text: systemPrompt }] },
+        contents: [{ role: "user", parts: [{ text: userQuestion }] }],
+        generationConfig: { temperature: 0.2, maxOutputTokens: 180 },
+      }),
+    });
+    if (!res.ok) return null;
+    const data = await res.json();
+    const txt = data?.candidates?.[0]?.content?.parts?.[0]?.text?.trim();
+    return txt || null;
+  } catch {
+    return null;
+  }
+}
+
+async function answerSideQuestionWithAI(
+  userQuestion: string,
+  currentStep: JourneyStep,
+  merchant: any,
+  def: any
+): Promise<{ answer: string; provider: string } | null> {
+  const aiCfg = def?.ai_config || {};
+  if (aiCfg.enabled === false) return null;
+
+  const openaiKey = String(aiCfg.openai_api_key || Deno.env.get("OPENAI_API_KEY") || "").trim();
+  const geminiKey = String(aiCfg.gemini_api_key || Deno.env.get("GEMINI_API_KEY") || "").trim();
+  if (!openaiKey && !geminiKey) return null;
+
+  const strategy = String(aiCfg.routing_strategy || "auto");
+  const openaiModel = String(aiCfg.openai_model || "gpt-4o-mini");
+  const geminiModel = String(aiCfg.gemini_model || "gemini-2.0-flash");
+  const kb = String(aiCfg.knowledge_base || "").trim();
+
+  const benefitRule = merchant?.has_extra_benefit && merchant?.extra_benefit_text
+    ? `Benefício extra ativo deste mercado: ${merchant.extra_benefit_text}`
+    : "Este mercado NÃO possui benefício extra além do desconto padrão. NUNCA mencione benefício extra ou clube.";
+
+  const systemPrompt = [
+    `Você é o assistente virtual de cartão no caixa do supermercado "${merchant?.name || "Parceiro"}".`,
+    `Regra de desconto do mercado: ${merchant?.discount_rule || "desconto na próxima compra"}.`,
+    benefitRule,
+    kb ? `Base de conhecimento oficial:\n${kb}` : "",
+    `Etapa atual do atendimento: ${currentStep.label}.`,
+    `REGRAS OBRIGATÓRIAS:`,
+    `1. Responda à dúvida do cliente em NO MÁXIMO 2 frases curtas, simples e acolhedoras (linguagem fácil de entender).`,
+    `2. Use APENAS as informações acima. Se não souber a resposta, diga educadamente que um atendente humano pode esclarecer e que basta digitar "atendente".`,
+    `3. NÃO reinicie o cadastro, NÃO peça CPF no texto e NÃO invente taxas, limites ou benefícios.`,
+  ]
+    .filter(Boolean)
+    .join("\n");
+
+  // Smart routing: nuanced/compliance/objection questions -> OpenAI; quick factual -> Gemini
+  const isComplexOrCompliance =
+    userQuestion.length >= 80 ||
+    /\b(juros|taxa|parcela|fatura|negativado|spc|serasa|lgpd|seguro|golpe|confi[aá]vel|anuidade|contrato)\b/i.test(
+      userQuestion
+    );
+
+  const order: Array<"openai" | "gemini"> =
+    strategy === "openai"
+      ? ["openai", "gemini"]
+      : strategy === "gemini"
+      ? ["gemini", "openai"]
+      : isComplexOrCompliance
+      ? ["openai", "gemini"]
+      : ["gemini", "openai"];
+
+  for (const prov of order) {
+    if (prov === "openai" && openaiKey) {
+      const ans = await callOpenAI(openaiKey, openaiModel, systemPrompt, userQuestion);
+      if (ans) return { answer: ans, provider: "openai" };
+    }
+    if (prov === "gemini" && geminiKey) {
+      const ans = await callGemini(geminiKey, geminiModel, systemPrompt, userQuestion);
+      if (ans) return { answer: ans, provider: "gemini" };
+    }
+  }
+  return null;
+}
+
 function promptToOutboundAction(prompt: ReturnType<typeof buildStepPrompt>): CanonicalOutboundAction {
   if (prompt.type === "form") {
     return {
@@ -716,8 +841,10 @@ serve(async (req) => {
 
         if (!resolvedAsForm) {
           const userTxt = rawText || "(mensagem recebida)";
-          const reminderText =
-            "Para seguirmos certinho, preciso que você clique no botão abaixo para preencher seu *Nome completo* e *CPF* (ou envie seu Nome completo e CPF aqui). 👇";
+          const aiSide = rawText ? await answerSideQuestionWithAI(rawText, currentStep, merchant, def) : null;
+          const reminderText = aiSide
+            ? `${aiSide.answer}\n\nPara continuarmos seu pedido, clique no botão abaixo para preencher seu *Nome completo* e *CPF*: 👇`
+            : "Para seguirmos certinho, preciso que você clique no botão abaixo para preencher seu *Nome completo* e *CPF* (ou envie seu Nome completo e CPF aqui). 👇";
           const promptText = interpolateTemplate(currentStep.text, merchant, contextData, def);
           const promptObj = buildStepPrompt(currentStep, promptText);
 
@@ -837,7 +964,10 @@ serve(async (req) => {
 
         if (!matchedBtn) {
           const currentPromptText = interpolateTemplate(currentStep.text, merchant, contextData, def);
-          const repeatMsg = `Não entendi essa opção agora 😊 Vamos continuar da etapa atual:\n\n${currentPromptText}`;
+          const aiSide = rawText ? await answerSideQuestionWithAI(rawText, currentStep, merchant, def) : null;
+          const repeatMsg = aiSide
+            ? `${aiSide.answer}\n\nVoltando ao seu pedido:\n\n${currentPromptText}`
+            : `Não entendi essa opção agora 😊 Vamos continuar da etapa atual:\n\n${currentPromptText}`;
           const promptObj = buildStepPrompt(currentStep, currentPromptText);
 
           transcript.push({

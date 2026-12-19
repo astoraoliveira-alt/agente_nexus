@@ -12,6 +12,9 @@ import {
   ClipboardList,
   MousePointerClick,
   GitBranch,
+  Bot,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
@@ -48,6 +51,16 @@ interface EditableStep {
   transitions?: Record<string, string>;
 }
 
+interface JourneyAIConfig {
+  enabled?: boolean;
+  routing_strategy?: 'auto' | 'openai' | 'gemini';
+  openai_api_key?: string;
+  openai_model?: string;
+  gemini_api_key?: string;
+  gemini_model?: string;
+  knowledge_base?: string;
+}
+
 interface JourneyDefinitionRow {
   id: string;
   tenant_id: string;
@@ -58,6 +71,7 @@ interface JourneyDefinitionRow {
   lgpd_version: string;
   lgpd_text: string;
   steps: EditableStep[];
+  ai_config?: JourneyAIConfig;
 }
 
 const LEAD_SAVE_FIELDS = [
@@ -83,6 +97,17 @@ export function CardJourneyConfigEditor() {
   const [steps, setSteps] = useState<EditableStep[]>([]);
   const [selectedStepIdx, setSelectedStepIdx] = useState(0);
 
+  // AI FAQ Config state
+  const [aiEnabled, setAiEnabled] = useState(true);
+  const [aiRouting, setAiRouting] = useState<'auto' | 'openai' | 'gemini'>('auto');
+  const [openaiKey, setOpenaiKey] = useState('');
+  const [openaiModel, setOpenaiModel] = useState('gpt-4o-mini');
+  const [geminiKey, setGeminiKey] = useState('');
+  const [geminiModel, setGeminiModel] = useState('gemini-2.0-flash');
+  const [knowledgeBase, setKnowledgeBase] = useState('');
+  const [showOpenaiKey, setShowOpenaiKey] = useState(false);
+  const [showGeminiKey, setShowGeminiKey] = useState(false);
+
   const loadDefinition = async () => {
     if (!currentTenant?.id) return;
     setLoading(true);
@@ -103,6 +128,14 @@ export function CardJourneyConfigEditor() {
         setLgpdVersion(row.lgpd_version || '');
         setLgpdText(row.lgpd_text || '');
         setSteps(Array.isArray(row.steps) ? row.steps : []);
+        const cfg = row.ai_config || {};
+        setAiEnabled(cfg.enabled !== false);
+        setAiRouting(cfg.routing_strategy || 'auto');
+        setOpenaiKey(cfg.openai_api_key || '');
+        setOpenaiModel(cfg.openai_model || 'gpt-4o-mini');
+        setGeminiKey(cfg.gemini_api_key || '');
+        setGeminiModel(cfg.gemini_model || 'gemini-2.0-flash');
+        setKnowledgeBase(cfg.knowledge_base || '');
       }
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao carregar configuração da jornada.');
@@ -268,6 +301,15 @@ export function CardJourneyConfigEditor() {
           lgpd_version: lgpdVersion.trim() || def.lgpd_version,
           lgpd_text: lgpdText.trim() || def.lgpd_text,
           steps,
+          ai_config: {
+            enabled: aiEnabled,
+            routing_strategy: aiRouting,
+            openai_api_key: openaiKey.trim(),
+            openai_model: openaiModel.trim() || 'gpt-4o-mini',
+            gemini_api_key: geminiKey.trim(),
+            gemini_model: geminiModel.trim() || 'gemini-2.0-flash',
+            knowledge_base: knowledgeBase.trim(),
+          },
           updated_at: new Date().toISOString(),
         })
         .eq('id', def.id);
@@ -357,6 +399,108 @@ export function CardJourneyConfigEditor() {
               className="text-xs"
             />
           </div>
+        </div>
+      </div>
+
+      {/* IA para Dúvidas Fora de Etapa (OpenAI + Gemini + FAQ) */}
+      <div className="bg-white border border-slate-200 rounded-xl p-4 shadow-xs space-y-4">
+        <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-[#044A52] flex items-center gap-1.5">
+              <Bot className="h-4 w-4 text-[#00B5B8]" />
+              IA para Dúvidas Fora de Etapa (FAQ Inteligente)
+            </h3>
+            <p className="text-[11px] text-slate-500">
+              Quando o cliente faz uma pergunta livre, a IA responde usando a base abaixo e reexibe os botões da etapa atual sem perder o cadastro.
+            </p>
+          </div>
+          <label className="flex items-center gap-2 text-xs font-semibold text-slate-700 cursor-pointer shrink-0">
+            <input
+              type="checkbox"
+              checked={aiEnabled}
+              onChange={(e) => setAiEnabled(e.target.checked)}
+              className="accent-[#00B5B8] h-4 w-4"
+            />
+            Ativar IA para dúvidas
+          </label>
+        </div>
+
+        <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+          <div className="space-y-1">
+            <Label className="text-xs">Estratégia de Roteamento</Label>
+            <select
+              value={aiRouting}
+              onChange={(e) => setAiRouting(e.target.value as 'auto' | 'openai' | 'gemini')}
+              className="w-full h-9 rounded-md border border-input bg-background px-2.5 text-xs"
+            >
+              <option value="auto">Automático (escolhe a melhor IA por pergunta)</option>
+              <option value="openai">Preferir OpenAI (fallback Gemini)</option>
+              <option value="gemini">Preferir Gemini (fallback OpenAI)</option>
+            </select>
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-xs">API Key OpenAI (GPT)</Label>
+            <div className="relative">
+              <Input
+                type={showOpenaiKey ? 'text' : 'password'}
+                value={openaiKey}
+                onChange={(e) => setOpenaiKey(e.target.value)}
+                placeholder="sk-..."
+                className="h-9 text-xs font-mono pr-8"
+              />
+              <button
+                type="button"
+                onClick={() => setShowOpenaiKey((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+              >
+                {showOpenaiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+            <Input
+              value={openaiModel}
+              onChange={(e) => setOpenaiModel(e.target.value)}
+              placeholder="gpt-4o-mini"
+              className="h-7 text-[11px] font-mono text-slate-500"
+            />
+          </div>
+
+          <div className="space-y-1">
+            <Label className="text-xs">API Key Google Gemini</Label>
+            <div className="relative">
+              <Input
+                type={showGeminiKey ? 'text' : 'password'}
+                value={geminiKey}
+                onChange={(e) => setGeminiKey(e.target.value)}
+                placeholder="AIza..."
+                className="h-9 text-xs font-mono pr-8"
+              />
+              <button
+                type="button"
+                onClick={() => setShowGeminiKey((v) => !v)}
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700"
+              >
+                {showGeminiKey ? <EyeOff className="h-3.5 w-3.5" /> : <Eye className="h-3.5 w-3.5" />}
+              </button>
+            </div>
+            <Input
+              value={geminiModel}
+              onChange={(e) => setGeminiModel(e.target.value)}
+              placeholder="gemini-2.0-flash"
+              className="h-7 text-[11px] font-mono text-slate-500"
+            />
+          </div>
+        </div>
+
+        <div className="space-y-1">
+          <Label className="text-xs">Base de Conhecimento / Dúvidas Frequentes (FAQ)</Label>
+          <Textarea
+            value={knowledgeBase}
+            onChange={(e) => setKnowledgeBase(e.target.value)}
+            rows={4}
+            placeholder="Informe regras de anuidade, prazos, onde usar o cartão, dúvidas de segurança..."
+            className="text-xs leading-relaxed"
+          />
         </div>
       </div>
 
