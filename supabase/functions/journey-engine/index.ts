@@ -173,41 +173,45 @@ function promptToOutboundAction(prompt: ReturnType<typeof buildStepPrompt>): Can
   return { type: "text", text: prompt.text };
 }
 
-// ─── Production Persistence Helpers (conversations + messages + handoff_requests) ───
-async function ensureProductionConversation(
+// ─── Conversation Persistence Helpers (conversations + messages + handoff_requests) ───
+async function ensureConversation(
   supabase: any,
   tenantId: string,
   phone: string,
   agentId?: string | null,
-  userName?: string | null
+  userName?: string | null,
+  isSimulation = false
 ): Promise<string | null> {
   const cleanPhone = String(phone || "").replace(/\D/g, "");
   if (!cleanPhone) return null;
 
-  const { data: existing } = await supabase
-    .from("conversations")
-    .select("id")
-    .eq("tenant_id", tenantId)
-    .eq("user_identifier", cleanPhone)
-    .order("last_message_at", { ascending: false, nullsFirst: false })
-    .limit(1)
-    .maybeSingle();
-
-  const nowIso = new Date().toISOString();
-
-  if (existing?.id) {
-    await supabase
+  if (!isSimulation) {
+    const { data: existing } = await supabase
       .from("conversations")
-      .update({
-        status: "ai_active",
-        last_message_at: nowIso,
-        updated_at: nowIso,
-        ...(userName ? { user_name: userName } : {}),
-      })
-      .eq("id", existing.id);
-    return existing.id;
+      .select("id")
+      .eq("tenant_id", tenantId)
+      .eq("user_identifier", cleanPhone)
+      .order("last_message_at", { ascending: false, nullsFirst: false })
+      .limit(1)
+      .maybeSingle();
+
+    const nowIso = new Date().toISOString();
+
+    if (existing?.id) {
+      await supabase
+        .from("conversations")
+        .update({
+          status: "ai_active",
+          last_message_at: nowIso,
+          updated_at: nowIso,
+          ...(userName ? { user_name: userName } : {}),
+        })
+        .eq("id", existing.id);
+      return existing.id;
+    }
   }
 
+  const nowIso = new Date().toISOString();
   let resolvedAgentId = agentId || null;
   if (!resolvedAgentId) {
     const { data: ag } = await supabase
@@ -226,9 +230,10 @@ async function ensureProductionConversation(
       tenant_id: tenantId,
       agent_id: resolvedAgentId,
       user_identifier: cleanPhone,
-      user_name: userName || cleanPhone,
+      user_name: userName || (isSimulation ? `Simulação ${cleanPhone.slice(-4)}` : cleanPhone),
       channel: "whatsapp",
       status: "ai_active",
+      is_simulation: isSimulation,
       last_message_at: nowIso,
     })
     .select("id")
@@ -397,7 +402,8 @@ serve(async (req) => {
     if (action === "start") {
       const storeSlug = String(body.store_slug || "").trim();
       const mode = body.mode === "production" ? "production" : "prototype";
-      const phone = String(body.phone || "5511999998888").replace(/\D/g, "");
+      const randomSimPhone = `55119${String(Date.now()).slice(-8)}`;
+      const phone = String(body.phone || (mode === "prototype" ? randomSimPhone : "5511999998888")).replace(/\D/g, "");
       const agentId = body.agent_id || null;
       const incomingText = String(body.initial_text || "").trim();
       const mockDecision = ["approved", "pending", "denied"].includes(body.mock_decision)
@@ -474,14 +480,18 @@ serve(async (req) => {
         },
       ];
 
-      let conversationId: string | null = null;
-      if (mode === "production") {
-        conversationId = await ensureProductionConversation(supabase, tenantId, phone, agentId);
-        await persistProductionMessages(supabase, tenantId, conversationId, [
-          { sender: "user", text: userOpeningText },
-          { sender: "bot", text: welcomeText },
-        ]);
-      }
+      const conversationId = await ensureConversation(
+        supabase,
+        tenantId,
+        phone,
+        agentId,
+        null,
+        mode === "prototype"
+      );
+      await persistProductionMessages(supabase, tenantId, conversationId, [
+        { sender: "user", text: userOpeningText },
+        { sender: "bot", text: welcomeText },
+      ]);
 
       const { data: session, error: sessErr } = await supabase
         .from("journey_sessions")
@@ -621,7 +631,7 @@ serve(async (req) => {
         );
         outboundActions.push({ type: "text", text: handoffMsg });
 
-        if (isProd) {
+        if (session.conversation_id) {
           await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, [
             { sender: "user", text: userTxt },
             { sender: "bot", text: handoffMsg },
@@ -633,6 +643,7 @@ serve(async (req) => {
             `Cliente solicitou atendente humano na jornada de cartão (${merchant?.name || "Mercado"}, etapa: ${session.current_step}).`,
             {
               source: "journey_engine",
+              mode: session.mode,
               merchant_name: merchant?.name,
               current_step: session.current_step,
               cpf: contextData.cpf || null,
@@ -716,7 +727,7 @@ serve(async (req) => {
           );
           outboundActions.push(promptToOutboundAction({ ...promptObj, text: reminderText }));
 
-          if (isProd) {
+          if (session.conversation_id) {
             await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, [
               { sender: "user", text: userTxt },
               { sender: "bot", text: reminderText },
@@ -796,7 +807,7 @@ serve(async (req) => {
         });
         newPersistedEntries.push({ sender: "user", text: userSummary });
 
-        if (isProd && session.conversation_id) {
+        if (session.conversation_id) {
           await supabase
             .from("conversations")
             .update({ user_name: cleanName, updated_at: nowIso })
@@ -840,7 +851,7 @@ serve(async (req) => {
           newPersistedEntries.push({ sender: "bot", text: repeatMsg });
           outboundActions.push(promptToOutboundAction({ ...promptObj, text: repeatMsg }));
 
-          if (isProd) {
+          if (session.conversation_id) {
             await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, newPersistedEntries);
           }
 
@@ -964,7 +975,7 @@ serve(async (req) => {
         break;
       }
 
-      if (isProd) {
+      if (session.conversation_id) {
         await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, newPersistedEntries);
       }
 
