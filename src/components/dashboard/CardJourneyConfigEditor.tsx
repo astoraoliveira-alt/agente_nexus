@@ -15,7 +15,10 @@ import {
   Bot,
   Eye,
   EyeOff,
+  Upload,
+  FileText,
 } from 'lucide-react';
+import mammoth from 'mammoth';
 import { Button } from '@/components/ui/button';
 import { Input } from '@/components/ui/input';
 import { Label } from '@/components/ui/label';
@@ -108,6 +111,10 @@ export function CardJourneyConfigEditor() {
   const [showOpenaiKey, setShowOpenaiKey] = useState(false);
   const [showGeminiKey, setShowGeminiKey] = useState(false);
 
+  // Uploaded FAQ / Context documents (public.agent_knowledge)
+  const [knowledgeDocs, setKnowledgeDocs] = useState<Array<{ id: string; name: string; file_type?: string; file_size?: number; created_at: string }>>([]);
+  const [uploadingDoc, setUploadingDoc] = useState(false);
+
   const loadDefinition = async () => {
     if (!currentTenant?.id) return;
     setLoading(true);
@@ -137,6 +144,13 @@ export function CardJourneyConfigEditor() {
         setGeminiModel(cfg.gemini_model || 'gemini-2.0-flash');
         setKnowledgeBase(cfg.knowledge_base || '');
       }
+
+      const { data: docs } = await supabase
+        .from('agent_knowledge')
+        .select('id, name, file_type, file_size, created_at')
+        .eq('tenant_id', currentTenant.id)
+        .order('created_at', { ascending: false });
+      setKnowledgeDocs((docs as any[]) || []);
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao carregar configuração da jornada.');
     } finally {
@@ -289,6 +303,87 @@ export function CardJourneyConfigEditor() {
     }
     setSteps((prev) => prev.filter((_, i) => i !== idx));
     setSelectedStepIdx((prev) => Math.max(0, prev - 1));
+  };
+
+  const handleUploadFaqFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !currentTenant?.id) return;
+
+    setUploadingDoc(true);
+    try {
+      let extractedText = '';
+      const lower = file.name.toLowerCase();
+
+      if (lower.endsWith('.docx')) {
+        const buf = await file.arrayBuffer();
+        const res = await mammoth.extractRawText({ arrayBuffer: buf });
+        extractedText = res.value || '';
+      } else if (lower.endsWith('.txt') || lower.endsWith('.md') || lower.endsWith('.csv') || lower.endsWith('.json')) {
+        extractedText = await file.text();
+      } else if (lower.endsWith('.pdf')) {
+        const pdfjsLib = await import('pdfjs-dist');
+        pdfjsLib.GlobalWorkerOptions.workerSrc = `https://cdnjs.cloudflare.com/ajax/libs/pdf.js/${pdfjsLib.version}/pdf.worker.min.js`;
+        const buf = await file.arrayBuffer();
+        const pdf = await pdfjsLib.getDocument({ data: buf }).promise;
+        const pages: string[] = [];
+        for (let p = 1; p <= pdf.numPages; p++) {
+          const page = await pdf.getPage(p);
+          const content = await page.getTextContent();
+          pages.push(content.items.map((it: any) => it.str || '').join(' '));
+        }
+        extractedText = pages.join('\n');
+      } else {
+        toast.error('Formato não suportado. Use .pdf, .docx, .txt ou .md.');
+        return;
+      }
+
+      if (!extractedText.trim()) {
+        toast.error('Não foi possível extrair texto deste arquivo.');
+        return;
+      }
+
+      const { data: ag } = await supabase
+        .from('agents')
+        .select('id')
+        .eq('tenant_id', currentTenant.id)
+        .eq('status', 'active')
+        .limit(1)
+        .maybeSingle();
+
+      const { data: inserted, error } = await supabase
+        .from('agent_knowledge')
+        .insert({
+          tenant_id: currentTenant.id,
+          agent_id: ag?.id || null,
+          name: file.name,
+          content: extractedText.trim(),
+          file_type: file.type || lower.split('.').pop(),
+          file_size: file.size,
+        })
+        .select('id, name, file_type, file_size, created_at')
+        .single();
+
+      if (error) throw error;
+      if (inserted) {
+        setKnowledgeDocs((prev) => [inserted as any, ...prev]);
+      }
+      toast.success(`Arquivo "${file.name}" anexado à base de conhecimento da IA!`);
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao processar arquivo de FAQ.');
+    } finally {
+      setUploadingDoc(false);
+    }
+  };
+
+  const handleDeleteFaqDoc = async (docId: string) => {
+    const { error } = await supabase.from('agent_knowledge').delete().eq('id', docId);
+    if (error) {
+      toast.error('Erro ao remover documento.');
+      return;
+    }
+    setKnowledgeDocs((prev) => prev.filter((d) => d.id !== docId));
+    toast.success('Documento removido da base da IA.');
   };
 
   const handleSave = async () => {
@@ -501,6 +596,63 @@ export function CardJourneyConfigEditor() {
             placeholder="Informe regras de anuidade, prazos, onde usar o cartão, dúvidas de segurança..."
             className="text-xs leading-relaxed"
           />
+        </div>
+
+        {/* Upload de Arquivos de Contexto / FAQ (PDF, DOCX, TXT, MD) */}
+        <div className="pt-2 border-t border-slate-100 space-y-2.5">
+          <div className="flex items-center justify-between flex-wrap gap-2">
+            <div>
+              <Label className="text-xs font-bold text-[#044A52] flex items-center gap-1.5">
+                <FileText className="h-3.5 w-3.5 text-[#00B5B8]" />
+                Arquivos de Contexto / FAQ do Cliente ({knowledgeDocs.length})
+              </Label>
+              <p className="text-[11px] text-slate-500">
+                Anexe documentos <strong>.pdf, .docx, .txt ou .md</strong> (ex.: manual do cartão, FAQ oficial da Afinz) para a IA usar automaticamente nas respostas.
+              </p>
+            </div>
+            <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-md border border-[#00B5B8]/60 bg-[#00B5B8]/10 hover:bg-[#00B5B8]/20 text-[#044A52] text-xs font-semibold cursor-pointer transition-colors">
+              {uploadingDoc ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Upload className="h-3.5 w-3.5" />}
+              {uploadingDoc ? 'Processando...' : 'Anexar Arquivo FAQ'}
+              <input
+                type="file"
+                accept=".pdf,.docx,.txt,.md,.csv"
+                onChange={handleUploadFaqFile}
+                disabled={uploadingDoc}
+                className="hidden"
+              />
+            </label>
+          </div>
+
+          {knowledgeDocs.length > 0 && (
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              {knowledgeDocs.map((doc) => (
+                <div
+                  key={doc.id}
+                  className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80 text-xs"
+                >
+                  <div className="flex items-center gap-2 min-w-0">
+                    <FileText className="h-4 w-4 text-[#00B5B8] shrink-0" />
+                    <div className="min-w-0">
+                      <p className="font-medium text-slate-800 truncate">{doc.name}</p>
+                      <p className="text-[10px] text-slate-400">
+                        {doc.file_size ? `${Math.max(1, Math.round(doc.file_size / 1024))} KB` : 'Documento ativo'}
+                      </p>
+                    </div>
+                  </div>
+                  <Button
+                    type="button"
+                    variant="ghost"
+                    size="icon"
+                    onClick={() => handleDeleteFaqDoc(doc.id)}
+                    className="h-7 w-7 text-rose-500 hover:text-rose-700 hover:bg-rose-50 shrink-0"
+                    title="Remover arquivo"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </Button>
+                </div>
+              ))}
+            </div>
+          )}
         </div>
       </div>
 

@@ -215,6 +215,7 @@ async function callGemini(
 }
 
 async function answerSideQuestionWithAI(
+  supabase: any,
   userQuestion: string,
   currentStep: JourneyStep,
   merchant: any,
@@ -232,6 +233,27 @@ async function answerSideQuestionWithAI(
   const geminiModel = String(aiCfg.gemini_model || "gemini-2.0-flash");
   const kb = String(aiCfg.knowledge_base || "").trim();
 
+  // Load uploaded FAQ / context documents from public.agent_knowledge for this tenant
+  let docsContext = "";
+  try {
+    const { data: docs } = await supabase
+      .from("agent_knowledge")
+      .select("name, content")
+      .eq("tenant_id", def.tenant_id)
+      .order("created_at", { ascending: false })
+      .limit(10);
+
+    if (Array.isArray(docs) && docs.length > 0) {
+      docsContext = docs
+        .filter((d: any) => d?.content && String(d.content).trim().length > 0)
+        .map((d: any) => `[Documento: ${d.name}]\n${String(d.content).trim()}`)
+        .join("\n\n")
+        .slice(0, 12000);
+    }
+  } catch (e) {
+    console.error("Failed loading agent_knowledge:", e);
+  }
+
   const benefitRule = merchant?.has_extra_benefit && merchant?.extra_benefit_text
     ? `Benefício extra ativo deste mercado: ${merchant.extra_benefit_text}`
     : "Este mercado NÃO possui benefício extra além do desconto padrão. NUNCA mencione benefício extra ou clube.";
@@ -240,15 +262,17 @@ async function answerSideQuestionWithAI(
     `Você é o assistente virtual de cartão no caixa do supermercado "${merchant?.name || "Parceiro"}".`,
     `Regra de desconto do mercado: ${merchant?.discount_rule || "desconto na próxima compra"}.`,
     benefitRule,
-    kb ? `Base de conhecimento oficial:\n${kb}` : "",
+    kb ? `FAQ configurada:\n${kb}` : "",
+    docsContext ? `Documentos de contexto do cliente:\n${docsContext}` : "",
     `Etapa atual do atendimento: ${currentStep.label}.`,
     `REGRAS OBRIGATÓRIAS:`,
     `1. Responda à dúvida do cliente em NO MÁXIMO 2 frases curtas, simples e acolhedoras (linguagem fácil de entender).`,
-    `2. Use APENAS as informações acima. Se não souber a resposta, diga educadamente que um atendente humano pode esclarecer e que basta digitar "atendente".`,
-    `3. NÃO reinicie o cadastro, NÃO peça CPF no texto e NÃO invente taxas, limites ou benefícios.`,
+    `2. Use prioritariamente a FAQ e os Documentos de Contexto acima. Para dúvidas gerais simples sobre uso de cartão ou pagamento de fatura, dê uma orientação clara e tranquila sem inventar taxas, valores exatos ou benefícios não listados.`,
+    `3. NÃO ofereça nem sugira falar com atendente humano em perguntas simples; só mencione atendente humano se for uma questão específica de conta/contrato que realmente exija suporte humano.`,
+    `4. NÃO reinicie o cadastro e NÃO peça CPF no texto.`,
   ]
     .filter(Boolean)
-    .join("\n");
+    .join("\n\n");
 
   // Smart routing: nuanced/compliance/objection questions -> OpenAI; quick factual -> Gemini
   const isComplexOrCompliance =
@@ -841,7 +865,7 @@ serve(async (req) => {
 
         if (!resolvedAsForm) {
           const userTxt = rawText || "(mensagem recebida)";
-          const aiSide = rawText ? await answerSideQuestionWithAI(rawText, currentStep, merchant, def) : null;
+          const aiSide = rawText ? await answerSideQuestionWithAI(supabase, rawText, currentStep, merchant, def) : null;
           const reminderText = aiSide
             ? `${aiSide.answer}\n\nPara continuarmos seu pedido, clique no botão abaixo para preencher seu *Nome completo* e *CPF*: 👇`
             : "Para seguirmos certinho, preciso que você clique no botão abaixo para preencher seu *Nome completo* e *CPF* (ou envie seu Nome completo e CPF aqui). 👇";
@@ -964,7 +988,7 @@ serve(async (req) => {
 
         if (!matchedBtn) {
           const currentPromptText = interpolateTemplate(currentStep.text, merchant, contextData, def);
-          const aiSide = rawText ? await answerSideQuestionWithAI(rawText, currentStep, merchant, def) : null;
+          const aiSide = rawText ? await answerSideQuestionWithAI(supabase, rawText, currentStep, merchant, def) : null;
           const repeatMsg = aiSide
             ? `${aiSide.answer}\n\nVoltando ao seu pedido:\n\n${currentPromptText}`
             : `Não entendi essa opção agora 😊 Vamos continuar da etapa atual:\n\n${currentPromptText}`;
