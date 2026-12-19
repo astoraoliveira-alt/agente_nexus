@@ -151,7 +151,9 @@ export function AppSidebar() {
                   currentUser?.profileName?.toLowerCase().includes('admin') ||
                   currentUser?.profileId === 'd0362dee-a388-4228-b91f-7a807135f665';
   const filteredMainNavItems = dynamicMainNavItems.filter((item) => hasPermission(item.permission));
-  const filteredGovernanceNavItems = governanceNavItems.filter((item) => hasPermission(item.permission));
+  const filteredGovernanceNavItems = isRetailCardTenant
+    ? []
+    : governanceNavItems.filter((item) => hasPermission(item.permission));
   const filteredAdminNavItems = adminNavItems.filter((item) => hasPermission(item.permission));
   const filteredPlatformNavItems = platformNavItems.filter((item) => hasPermission(item.permission));
 
