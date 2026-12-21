@@ -34,6 +34,7 @@ interface JourneyStep {
   buttons?: StepButton[];
   fields?: StepField[];
   next?: string;
+  pre_approved_next?: string;
   transitions?: Record<string, string>;
 }
 
@@ -520,30 +521,29 @@ serve(async (req) => {
         .eq("is_active", true)
         .order("created_at", { ascending: true });
 
-      const { data: def } = await supabase
+      const { data: defs } = await supabase
         .from("journey_definitions")
         .select("id, journey_key, version, name, lgpd_version, steps")
         .eq("tenant_id", tenantId)
         .eq("is_active", true)
-        .order("version", { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        .order("created_at", { ascending: true });
+
+      const journeysList = (defs || []).map((d: any) => ({
+        id: d.id,
+        journey_key: d.journey_key,
+        version: d.version,
+        name: d.name,
+        lgpd_version: d.lgpd_version,
+        total_steps: Array.isArray(d.steps) ? d.steps.length : 0,
+      }));
 
       return jsonResponse({
         ok: true,
         tenant_id: tenantId,
         merchants: merchants || [],
         stores: stores || [],
-        journey: def
-          ? {
-              id: def.id,
-              journey_key: def.journey_key,
-              version: def.version,
-              name: def.name,
-              lgpd_version: def.lgpd_version,
-              total_steps: Array.isArray(def.steps) ? def.steps.length : 0,
-            }
-          : null,
+        journeys: journeysList,
+        journey: journeysList[0] || null,
       });
     }
 
@@ -555,7 +555,8 @@ serve(async (req) => {
       const phone = String(body.phone || (mode === "prototype" ? randomSimPhone : "5511999998888")).replace(/\D/g, "");
       const agentId = body.agent_id || null;
       const incomingText = String(body.initial_text || "").trim();
-      const mockDecision = ["approved", "pending", "denied"].includes(body.mock_decision)
+      const requestedJourneyKey = String(body.journey_key || "").trim();
+      const mockDecision = ["approved", "pre_approved", "pending", "denied"].includes(body.mock_decision)
         ? body.mock_decision
         : "approved";
       const mockLimit = Number(body.mock_limit) > 0 ? Number(body.mock_limit) : 1850;
@@ -578,11 +579,17 @@ serve(async (req) => {
       const merchant = store.card_merchants;
       const tenantId = store.tenant_id;
 
-      const { data: def, error: defErr } = await supabase
+      let defQuery = supabase
         .from("journey_definitions")
         .select("*")
         .eq("tenant_id", tenantId)
-        .eq("is_active", true)
+        .eq("is_active", true);
+
+      if (requestedJourneyKey) {
+        defQuery = defQuery.eq("journey_key", requestedJourneyKey);
+      }
+
+      const { data: def, error: defErr } = await defQuery
         .order("version", { ascending: false })
         .limit(1)
         .maybeSingle();
@@ -605,8 +612,11 @@ serve(async (req) => {
         merchant_name: merchant.name,
         merchant_cnpj: merchant.cnpj || null,
         has_extra_benefit: merchant.has_extra_benefit,
+        journey_key: def.journey_key,
+        journey_name: def.name,
         mock_decision: mockDecision,
         mock_limit: mockLimit,
+        approved_limit: mockDecision === "pre_approved" ? mockLimit : null,
       };
 
       const userOpeningText = incomingText || store.whatsapp_prefill_text;
@@ -734,11 +744,14 @@ serve(async (req) => {
       const nowIso = new Date().toISOString();
 
       if (!isProd) {
-        if (["approved", "pending", "denied"].includes(body.mock_decision)) {
+        if (["approved", "pre_approved", "pending", "denied"].includes(body.mock_decision)) {
           contextData.mock_decision = body.mock_decision;
         }
         if (Number(body.mock_limit) > 0) {
           contextData.mock_limit = Number(body.mock_limit);
+          if (contextData.mock_decision === "pre_approved") {
+            contextData.approved_limit = Number(body.mock_limit);
+          }
         }
       }
 
@@ -969,7 +982,12 @@ serve(async (req) => {
             .eq("id", session.conversation_id);
         }
 
-        nextStepId = currentStep.next || null;
+        if (currentStep.pre_approved_next && contextData.mock_decision === "pre_approved") {
+          contextData.approved_limit = Number(contextData.mock_limit || 1850);
+          nextStepId = currentStep.pre_approved_next;
+        } else {
+          nextStepId = currentStep.next || null;
+        }
       }
 
       // ─── STEP TYPE: BUTTONS or LGPD_CONSENT ───
@@ -1086,16 +1104,21 @@ serve(async (req) => {
           newPersistedEntries.push({ sender: "bot", text: rendered });
           outboundActions.push({ type: "text", text: rendered });
 
-          const decision: "approved" | "pending" | "denied" =
+          const decision: "approved" | "pre_approved" | "pending" | "denied" =
             contextData.mock_decision || "approved";
-          const approvedLimit = decision === "approved" ? Number(contextData.mock_limit || 1850) : null;
+          const approvedLimit =
+            decision === "approved" || decision === "pre_approved"
+              ? Number(contextData.mock_limit || 1850)
+              : null;
 
           contextData.decision_status = decision;
           contextData.approved_limit = approvedLimit;
           leadPatch.decision_status = decision;
           leadPatch.approved_limit = approvedLimit;
 
-          const resultStepId = targetStep.transitions?.[decision] || "result_pending";
+          const resultStepId =
+            targetStep.transitions?.[decision] ||
+            (decision === "pre_approved" ? "result_pre_approved" : "result_approved");
           targetStep = steps.find((s) => s.id === resultStepId) || null;
           continue;
         }

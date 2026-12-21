@@ -51,6 +51,7 @@ interface EditableStep {
   buttons?: EditableButton[];
   fields?: EditableField[];
   next?: string;
+  pre_approved_next?: string;
   transitions?: Record<string, string>;
 }
 
@@ -94,7 +95,10 @@ export function CardJourneyConfigEditor() {
   const { currentTenant } = useApp();
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [creatingJourney, setCreatingJourney] = useState(false);
+  const [allDefs, setAllDefs] = useState<JourneyDefinitionRow[]>([]);
   const [def, setDef] = useState<JourneyDefinitionRow | null>(null);
+  const [journeyName, setJourneyName] = useState('');
   const [lgpdVersion, setLgpdVersion] = useState('');
   const [lgpdText, setLgpdText] = useState('');
   const [steps, setSteps] = useState<EditableStep[]>([]);
@@ -115,7 +119,24 @@ export function CardJourneyConfigEditor() {
   const [knowledgeDocs, setKnowledgeDocs] = useState<Array<{ id: string; name: string; file_type?: string; file_size?: number; created_at: string }>>([]);
   const [uploadingDoc, setUploadingDoc] = useState(false);
 
-  const loadDefinition = async () => {
+  const selectDefinition = (row: JourneyDefinitionRow) => {
+    setDef(row);
+    setJourneyName(row.name || '');
+    setLgpdVersion(row.lgpd_version || '');
+    setLgpdText(row.lgpd_text || '');
+    setSteps(Array.isArray(row.steps) ? row.steps : []);
+    setSelectedStepIdx(0);
+    const cfg = row.ai_config || {};
+    setAiEnabled(cfg.enabled !== false);
+    setAiRouting(cfg.routing_strategy || 'auto');
+    setOpenaiKey(cfg.openai_api_key || '');
+    setOpenaiModel(cfg.openai_model || 'gpt-4o-mini');
+    setGeminiKey(cfg.gemini_api_key || '');
+    setGeminiModel(cfg.gemini_model || 'gemini-2.0-flash');
+    setKnowledgeBase(cfg.knowledge_base || '');
+  };
+
+  const loadDefinition = async (keepId?: string) => {
     if (!currentTenant?.id) return;
     setLoading(true);
     try {
@@ -124,25 +145,14 @@ export function CardJourneyConfigEditor() {
         .select('*')
         .eq('tenant_id', currentTenant.id)
         .eq('is_active', true)
-        .order('version', { ascending: false })
-        .limit(1)
-        .maybeSingle();
+        .order('created_at', { ascending: true });
 
       if (error) throw error;
-      if (data) {
-        const row = data as unknown as JourneyDefinitionRow;
-        setDef(row);
-        setLgpdVersion(row.lgpd_version || '');
-        setLgpdText(row.lgpd_text || '');
-        setSteps(Array.isArray(row.steps) ? row.steps : []);
-        const cfg = row.ai_config || {};
-        setAiEnabled(cfg.enabled !== false);
-        setAiRouting(cfg.routing_strategy || 'auto');
-        setOpenaiKey(cfg.openai_api_key || '');
-        setOpenaiModel(cfg.openai_model || 'gpt-4o-mini');
-        setGeminiKey(cfg.gemini_api_key || '');
-        setGeminiModel(cfg.gemini_model || 'gemini-2.0-flash');
-        setKnowledgeBase(cfg.knowledge_base || '');
+      const rows = (data as unknown as JourneyDefinitionRow[]) || [];
+      setAllDefs(rows);
+      if (rows.length > 0) {
+        const chosen = (keepId && rows.find((r) => r.id === keepId)) || rows[0];
+        selectDefinition(chosen);
       }
 
       const { data: docs } = await supabase
@@ -155,6 +165,53 @@ export function CardJourneyConfigEditor() {
       toast.error(err?.message || 'Erro ao carregar configuração da jornada.');
     } finally {
       setLoading(false);
+    }
+  };
+
+  const handleCreateNewJourney = async () => {
+    if (!currentTenant?.id || !def) return;
+    const nextNumber = allDefs.length + 1;
+    const newName = window.prompt(
+      'Nome da nova jornada (ex.: Jornada 2 — Oferta Direta Clube):',
+      `Jornada ${nextNumber} — Novo Formato`
+    );
+    if (!newName || !newName.trim()) return;
+
+    setCreatingJourney(true);
+    try {
+      const newKey = `retail_card_journey_${nextNumber}_${Date.now().toString().slice(-4)}`;
+      const { data: created, error } = await supabase
+        .from('journey_definitions')
+        .insert({
+          tenant_id: currentTenant.id,
+          journey_key: newKey,
+          version: 1,
+          name: newName.trim(),
+          is_active: true,
+          entry_step: def.entry_step || 'welcome',
+          lgpd_version: lgpdVersion.trim() || def.lgpd_version,
+          lgpd_text: lgpdText.trim() || def.lgpd_text,
+          steps,
+          ai_config: {
+            enabled: aiEnabled,
+            routing_strategy: aiRouting,
+            openai_api_key: openaiKey.trim(),
+            openai_model: openaiModel.trim() || 'gpt-4o-mini',
+            gemini_api_key: geminiKey.trim(),
+            gemini_model: geminiModel.trim() || 'gemini-2.0-flash',
+            knowledge_base: knowledgeBase.trim(),
+          },
+        })
+        .select('*')
+        .single();
+
+      if (error) throw error;
+      toast.success(`"${newName.trim()}" criada! Agora você pode personalizar as etapas e simular no Protótipo.`);
+      await loadDefinition(created?.id);
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao criar nova jornada.');
+    } finally {
+      setCreatingJourney(false);
     }
   };
 
@@ -393,6 +450,7 @@ export function CardJourneyConfigEditor() {
       const { error } = await supabase
         .from('journey_definitions')
         .update({
+          name: journeyName.trim() || def.name,
           lgpd_version: lgpdVersion.trim() || def.lgpd_version,
           lgpd_text: lgpdText.trim() || def.lgpd_text,
           steps,
@@ -410,6 +468,9 @@ export function CardJourneyConfigEditor() {
         .eq('id', def.id);
 
       if (error) throw error;
+      setAllDefs((prev) =>
+        prev.map((d) => (d.id === def.id ? { ...d, name: journeyName.trim() || def.name, steps } : d))
+      );
       toast.success('Jornada atualizada! As mudanças já valem imediatamente na Simulação e no WhatsApp.');
     } catch (err: any) {
       toast.error(err?.message || 'Erro ao salvar configuração da jornada.');
@@ -448,7 +509,17 @@ export function CardJourneyConfigEditor() {
           </p>
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={handleCreateNewJourney}
+            disabled={creatingJourney}
+            className="gap-1.5 text-xs border-[#044A52]/40 text-[#044A52]"
+          >
+            {creatingJourney ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Plus className="h-3.5 w-3.5" />}
+            Nova Jornada
+          </Button>
           <Button variant="outline" size="sm" onClick={addStep} className="gap-1.5 text-xs">
             <Plus className="h-3.5 w-3.5" />
             Adicionar Etapa
@@ -462,6 +533,36 @@ export function CardJourneyConfigEditor() {
             {saving ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Save className="h-3.5 w-3.5" />}
             Salvar Alterações
           </Button>
+        </div>
+      </div>
+
+      {/* Seletor Multi-Jornada (Jornada 1, Jornada 2, ...) */}
+      <div className="bg-white border border-[#00B5B8]/40 rounded-xl p-4 shadow-xs grid grid-cols-1 md:grid-cols-2 gap-3">
+        <div className="space-y-1">
+          <Label className="text-xs font-bold text-[#044A52]">Jornada Selecionada ({allDefs.length} configuradas)</Label>
+          <select
+            value={def.id}
+            onChange={(e) => {
+              const found = allDefs.find((d) => d.id === e.target.value);
+              if (found) selectDefinition(found);
+            }}
+            className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs font-semibold"
+          >
+            {allDefs.map((d) => (
+              <option key={d.id} value={d.id}>
+                {d.name} ({Array.isArray(d.steps) ? d.steps.length : 0} etapas)
+              </option>
+            ))}
+          </select>
+        </div>
+        <div className="space-y-1">
+          <Label className="text-xs font-bold text-[#044A52]">Nome de Exibição desta Jornada</Label>
+          <Input
+            value={journeyName}
+            onChange={(e) => setJourneyName(e.target.value)}
+            placeholder="Ex: Jornada 1 — Cartão no Caixa"
+            className="h-9 text-xs"
+          />
         </div>
       </div>
 
@@ -893,7 +994,7 @@ export function CardJourneyConfigEditor() {
                     </Button>
                   </div>
 
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     <div className="space-y-1">
                       <Label className="text-[11px]">Texto do botão que abre o formulário</Label>
                       <Input
@@ -904,12 +1005,29 @@ export function CardJourneyConfigEditor() {
                       />
                     </div>
                     <div className="space-y-1">
-                      <Label className="text-[11px]">Após enviar o formulário, ir para</Label>
+                      <Label className="text-[11px]">Próxima etapa (fluxo padrão)</Label>
                       <select
                         value={activeStep.next || ''}
                         onChange={(e) => updateStepField(selectedStepIdx, { next: e.target.value })}
                         className="w-full h-8 rounded-md border border-input bg-background px-2 text-xs"
                       >
+                        {steps.map((sOpt) => (
+                          <option key={sOpt.id} value={sOpt.id}>
+                            {sOpt.label}
+                          </option>
+                        ))}
+                      </select>
+                    </div>
+                    <div className="space-y-1">
+                      <Label className="text-[11px] text-[#007D82] font-semibold">Se Pré-Aprovado, pular para</Label>
+                      <select
+                        value={activeStep.pre_approved_next || ''}
+                        onChange={(e) =>
+                          updateStepField(selectedStepIdx, { pre_approved_next: e.target.value || undefined })
+                        }
+                        className="w-full h-8 rounded-md border border-[#00B5B8]/50 bg-background px-2 text-xs"
+                      >
+                        <option value="">Seguir fluxo padrão</option>
                         {steps.map((sOpt) => (
                           <option key={sOpt.id} value={sOpt.id}>
                             {sOpt.label}
@@ -1007,8 +1125,8 @@ export function CardJourneyConfigEditor() {
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
                     {([
                       { key: 'approved', label: 'Se Aprovado →' },
-                      { key: 'pending', label: 'Se Em Análise (Pendente) →' },
-                      { key: 'denied', label: 'Se Não Aprovado (Negado) →' },
+                      { key: 'pre_approved', label: 'Se Pré-Aprovado →' },
+                      { key: 'denied', label: 'Se Recusado →' },
                     ] as const).map((item) => (
                       <div key={item.key} className="space-y-1">
                         <Label className="text-[11px] text-slate-600">{item.label}</Label>

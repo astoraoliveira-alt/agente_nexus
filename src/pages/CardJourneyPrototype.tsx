@@ -127,10 +127,12 @@ function formatDecisionStatus(status?: string) {
   switch (status) {
     case 'approved':
       return 'Aprovado';
+    case 'pre_approved':
+      return 'Pré-Aprovado';
     case 'pending':
       return 'Em análise';
     case 'denied':
-      return 'Não aprovado';
+      return 'Recusado';
     case 'handoff':
       return 'Atendimento humano';
     case 'declined_lgpd':
@@ -175,13 +177,15 @@ export default function CardJourneyPrototype() {
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [merchants, setMerchants] = useState<MerchantItem[]>([]);
   const [stores, setStores] = useState<StoreItem[]>([]);
+  const [journeys, setJourneys] = useState<JourneyMeta[]>([]);
+  const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('');
   const [journeyMeta, setJourneyMeta] = useState<JourneyMeta | null>(null);
 
   // Demo controls (collapsed by default per Spec Section 6)
   const [showDemoControls, setShowDemoControls] = useState(false);
   const [showLeadPanel, setShowLeadPanel] = useState(false);
   const [selectedStoreSlug, setSelectedStoreSlug] = useState<string>('');
-  const [mockDecision, setMockDecision] = useState<'approved' | 'pending' | 'denied'>('approved');
+  const [mockDecision, setMockDecision] = useState<'approved' | 'pre_approved' | 'denied'>('approved');
   const [mockLimit, setMockLimit] = useState<string>('1850');
 
   // Step 1 (Cashier) -> Step 2 (WhatsApp Simulator)
@@ -223,7 +227,16 @@ export default function CardJourneyPrototype() {
         if (!mounted) return;
         setMerchants(data?.merchants || []);
         setStores(data?.stores || []);
-        setJourneyMeta(data?.journey || null);
+        const jList: JourneyMeta[] = Array.isArray(data?.journeys)
+          ? data.journeys
+          : data?.journey
+          ? [data.journey]
+          : [];
+        setJourneys(jList);
+        setJourneyMeta(jList[0] || null);
+        if (jList.length > 0) {
+          setSelectedJourneyKey(jList[0].journey_key);
+        }
         if (data?.stores?.length > 0) {
           setSelectedStoreSlug(data.stores[0].qr_code_slug);
         }
@@ -279,6 +292,7 @@ export default function CardJourneyPrototype() {
           action: 'start',
           mode: 'prototype',
           store_slug: selectedStore.qr_code_slug,
+          journey_key: selectedJourneyKey || undefined,
           mock_decision: mockDecision,
           mock_limit: Number(mockLimit) || 1850,
         },
@@ -443,7 +457,30 @@ export default function CardJourneyPrototype() {
 
         {/* Collapsible Demo Controls (Recolhido por padrão — Spec Seção 6) */}
         {showDemoControls && (
-          <div className="bg-slate-50 dark:bg-slate-900/60 border border-border rounded-xl p-4 grid grid-cols-1 md:grid-cols-3 gap-4">
+          <div className="bg-slate-50 dark:bg-slate-900/60 border border-border rounded-xl p-4 grid grid-cols-1 md:grid-cols-4 gap-4">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Jornada para Simular</Label>
+              <select
+                value={selectedJourneyKey}
+                onChange={(e) => {
+                  const key = e.target.value;
+                  setSelectedJourneyKey(key);
+                  setJourneyMeta(journeys.find((j) => j.journey_key === key) || null);
+                  resetSimulation();
+                }}
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
+              >
+                {journeys.map((j) => (
+                  <option key={j.id} value={j.journey_key}>
+                    {j.name}
+                  </option>
+                ))}
+              </select>
+              <p className="text-[11px] text-muted-foreground">
+                Alterne entre Jornada 1, Jornada 2 e outros formatos configurados.
+              </p>
+            </div>
+
             <div className="space-y-1.5">
               <Label className="text-xs font-semibold">Supermercado / Loja (Perfil de Parceria)</Label>
               <select
@@ -473,35 +510,43 @@ export default function CardJourneyPrototype() {
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Desfecho Simulado da Análise</Label>
+              <Label className="text-xs font-semibold">Perfil / Resultado da Análise</Label>
               <div className="flex gap-1.5">
-                {(['approved', 'pending', 'denied'] as const).map((dec) => (
+                {(['approved', 'pre_approved', 'denied'] as const).map((dec) => (
                   <Button
                     key={dec}
                     type="button"
                     size="sm"
                     variant={mockDecision === dec ? 'default' : 'outline'}
-                    onClick={() => setMockDecision(dec)}
+                    onClick={() => {
+                      setMockDecision(dec);
+                      resetSimulation();
+                    }}
                     className={cn(
-                      'flex-1 text-xs h-9',
+                      'flex-1 text-[11px] h-9 px-2',
                       mockDecision === dec && dec === 'approved' && 'bg-emerald-600 hover:bg-emerald-700',
-                      mockDecision === dec && dec === 'pending' && 'bg-amber-600 hover:bg-amber-700',
+                      mockDecision === dec && dec === 'pre_approved' && 'bg-[#00B5B8] hover:bg-[#009b9e] text-white',
                       mockDecision === dec && dec === 'denied' && 'bg-slate-700 hover:bg-slate-800'
                     )}
                   >
-                    {dec === 'approved' ? 'Aprovado' : dec === 'pending' ? 'Pendente' : 'Negado'}
+                    {dec === 'approved' ? 'Aprovado' : dec === 'pre_approved' ? 'Pré-Aprovado' : 'Recusado'}
                   </Button>
                 ))}
               </div>
+              <p className="text-[11px] text-muted-foreground">
+                {mockDecision === 'pre_approved'
+                  ? '⚡ Fluxo simplificado: pula renda e cartão atual e já apresenta a oferta.'
+                  : 'Fluxo padrão completo com coleta de renda e cartão atual.'}
+              </p>
             </div>
 
             <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Limite Simulado (quando Aprovado)</Label>
+              <Label className="text-xs font-semibold">Limite Simulado (Aprovado / Pré-Aprovado)</Label>
               <Input
                 type="number"
                 value={mockLimit}
                 onChange={(e) => setMockLimit(e.target.value)}
-                disabled={mockDecision !== 'approved'}
+                disabled={mockDecision === 'denied'}
                 className="h-9 text-xs"
                 placeholder="1850"
               />
