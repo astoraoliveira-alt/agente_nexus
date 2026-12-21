@@ -143,6 +143,71 @@ function interpolateTemplate(
   });
 }
 
+function getEnabledCardTypes(def: any): string[] {
+  const raw = Array.isArray(def?.card_types) ? def.card_types.filter(Boolean) : [];
+  return raw.length > 0 ? raw : ["open_credit"];
+}
+
+function adaptStepForCardTypes(step: JourneyStep, def: any, merchant: any): JourneyStep {
+  const cardTypes = getEnabledCardTypes(def);
+  if (cardTypes.length !== 1) return step;
+
+  const singleType = cardTypes[0];
+  const singleLabel =
+    singleType === "private_label"
+      ? `Cartão da Loja (${merchant?.name || "Supermercado"})`
+      : "Cartão de Crédito";
+
+  // Se apenas 1 tipo de cartão estiver habilitado, simplifica a etapa sem pedir escolha entre 2 produtos
+  if (step.id === "pre_approved_offer") {
+    const simplifiedText =
+      `🎉 *Ótima notícia, {{lead.first_name}}! Você já tem crédito PRÉ-APROVADO!*\n\n` +
+      `Veja tudo o que está liberado para você:\n\n` +
+      `💰 *Sua oferta:* limite pré-aprovado de até *R$ {{decision.limit_fmt}}*, com liberação rápida e sem burocracia.\n` +
+      `🏷️ *Seus descontos:* *{{merchant.discount_rule}}* no *{{merchant.name}}*.{{merchant.extra_benefit_block}}\n` +
+      `💳 *Sobre o cartão:* *${singleLabel}* com pagamento prático por Pix, boleto ou app e ativação digital rápida.\n\n` +
+      `Como você já está pré-aprovado, é só confirmar para ativar sua oferta!`;
+
+    return {
+      ...step,
+      text: simplifiedText,
+      buttons: [
+        {
+          id: singleType === "private_label" ? "pre_choose_store" : "pre_choose_open",
+          title: `Ativar ${singleType === "private_label" ? "Cartão da Loja" : "Cartão de Crédito"}`,
+          value: singleType,
+          save_as: "selected_product",
+          next: "pre_approved_lgpd",
+        },
+      ],
+    };
+  }
+
+  if (step.id === "explain_benefit") {
+    const simplifiedText =
+      `Obrigado, *{{lead.first_name}}*! ✅\n\n` +
+      `Veja como funciona sua oferta no *{{merchant.name}}*:\n\n` +
+      `🏷️ *Seus descontos:* *{{merchant.discount_rule}}*.{{merchant.extra_benefit_block}}\n` +
+      `💳 *Sobre o cartão:* *${singleLabel}*, aceito no dia a dia com pagamento prático via Pix, boleto ou app.\n` +
+      `✨ *A oferta:* fazemos uma análise rápida aqui mesmo pelo WhatsApp, sem fila e sem papelada.\n\n` +
+      `Podemos conferir seus dados para seguir?`;
+
+    return {
+      ...step,
+      text: simplifiedText,
+      buttons: [
+        {
+          id: "continue_confirm",
+          title: "Continuar",
+          next: "confirm_data",
+        },
+      ],
+    };
+  }
+
+  return step;
+}
+
 function buildStepPrompt(step: JourneyStep, renderedText: string) {
   return {
     step_id: step.id,
@@ -498,32 +563,41 @@ serve(async (req) => {
       let tenantId = requestedTenant;
       let { data: merchants } = await supabase
         .from("card_merchants")
-        .select("id, tenant_id, name, code, partnership_tier, has_extra_benefit, extra_benefit_text, discount_rule")
+        .select("id, tenant_id, name, code, cnpj, is_default, partnership_tier, has_extra_benefit, extra_benefit_text, discount_rule")
         .eq("tenant_id", tenantId)
         .eq("is_active", true)
+        .order("is_default", { ascending: false })
         .order("created_at", { ascending: true });
 
       if (!merchants || merchants.length === 0) {
         tenantId = DAVOS_DEMO_TENANT_ID;
         const fallback = await supabase
           .from("card_merchants")
-          .select("id, tenant_id, name, code, partnership_tier, has_extra_benefit, extra_benefit_text, discount_rule")
+          .select("id, tenant_id, name, code, cnpj, is_default, partnership_tier, has_extra_benefit, extra_benefit_text, discount_rule")
           .eq("tenant_id", tenantId)
           .eq("is_active", true)
+          .order("is_default", { ascending: false })
           .order("created_at", { ascending: true });
         merchants = fallback.data || [];
       }
 
-      const { data: stores } = await supabase
+      const { data: storesRaw } = await supabase
         .from("card_stores")
-        .select("id, merchant_id, name, qr_code_slug, whatsapp_number, whatsapp_prefill_text")
+        .select("id, merchant_id, name, cnpj, qr_code_slug, whatsapp_number, whatsapp_prefill_text")
         .eq("tenant_id", tenantId)
         .eq("is_active", true)
         .order("created_at", { ascending: true });
 
+      // Sort stores following the merchant order (default merchant first, e.g., Hirota)
+      const merchantOrder = new Map((merchants || []).map((m: any, idx: number) => [m.id, idx]));
+      const stores = (storesRaw || []).sort(
+        (a: any, b: any) =>
+          (merchantOrder.get(a.merchant_id) ?? 999) - (merchantOrder.get(b.merchant_id) ?? 999)
+      );
+
       const { data: defs } = await supabase
         .from("journey_definitions")
-        .select("id, journey_key, version, name, lgpd_version, steps")
+        .select("id, journey_key, version, name, lgpd_version, card_types, steps")
         .eq("tenant_id", tenantId)
         .eq("is_active", true)
         .order("created_at", { ascending: true });
@@ -534,6 +608,7 @@ serve(async (req) => {
         version: d.version,
         name: d.name,
         lgpd_version: d.lgpd_version,
+        card_types: getEnabledCardTypes(d),
         total_steps: Array.isArray(d.steps) ? d.steps.length : 0,
       }));
 
@@ -604,6 +679,9 @@ serve(async (req) => {
         return jsonResponse({ ok: false, error: "Definição de jornada sem etapas" }, 500);
       }
 
+      const enabledCardTypes = getEnabledCardTypes(def);
+      const defaultSelectedProduct = enabledCardTypes.length === 1 ? enabledCardTypes[0] : null;
+
       const nowIso = new Date().toISOString();
       const contextData: Record<string, any> = {
         store_slug: store.qr_code_slug,
@@ -614,6 +692,8 @@ serve(async (req) => {
         has_extra_benefit: merchant.has_extra_benefit,
         journey_key: def.journey_key,
         journey_name: def.name,
+        card_types: enabledCardTypes,
+        ...(defaultSelectedProduct ? { selected_product: defaultSelectedProduct } : {}),
         mock_decision: mockDecision,
         mock_limit: mockLimit,
         approved_limit: mockDecision === "pre_approved" ? mockLimit : null,
@@ -686,6 +766,7 @@ serve(async (req) => {
           store_id: store.id,
           mode,
           phone,
+          ...(defaultSelectedProduct ? { selected_product: defaultSelectedProduct } : {}),
           decision_status: "in_progress",
           last_step_reached: entryStep.id,
           metadata: {
@@ -736,7 +817,8 @@ serve(async (req) => {
       const def = session.journey_definitions;
       const merchant = session.card_merchants;
       const steps: JourneyStep[] = Array.isArray(def.steps) ? def.steps : [];
-      const currentStep = steps.find((s) => s.id === session.current_step);
+      const rawCurrentStep = steps.find((s) => s.id === session.current_step);
+      const currentStep = rawCurrentStep ? adaptStepForCardTypes(rawCurrentStep, def, merchant) : undefined;
       const contextData: Record<string, any> = { ...(session.context_data || {}) };
       const transcript: any[] = Array.isArray(session.transcript) ? [...session.transcript] : [];
       const newPersistedEntries: Array<{ sender: "user" | "bot"; text: string }> = [];
@@ -1079,7 +1161,8 @@ serve(async (req) => {
       }
 
       // ─── ADVANCE TO NEXT STEP (including auto-chaining api_call) ───
-      let targetStep = steps.find((s) => s.id === nextStepId) || null;
+      let rawTargetStep = steps.find((s) => s.id === nextStepId) || null;
+      let targetStep = rawTargetStep ? adaptStepForCardTypes(rawTargetStep, def, merchant) : null;
       let newSessionStatus = "active";
       let activePrompt: any = null;
 
@@ -1119,7 +1202,8 @@ serve(async (req) => {
           const resultStepId =
             targetStep.transitions?.[decision] ||
             (decision === "pre_approved" ? "result_pre_approved" : "result_approved");
-          targetStep = steps.find((s) => s.id === resultStepId) || null;
+          rawTargetStep = steps.find((s) => s.id === resultStepId) || null;
+          targetStep = rawTargetStep ? adaptStepForCardTypes(rawTargetStep, def, merchant) : null;
           continue;
         }
 

@@ -74,6 +74,7 @@ interface JourneyDefinitionRow {
   entry_step: string;
   lgpd_version: string;
   lgpd_text: string;
+  card_types?: string[];
   steps: EditableStep[];
   ai_config?: JourneyAIConfig;
 }
@@ -101,6 +102,7 @@ export function CardJourneyConfigEditor() {
   const [journeyName, setJourneyName] = useState('');
   const [lgpdVersion, setLgpdVersion] = useState('');
   const [lgpdText, setLgpdText] = useState('');
+  const [cardTypes, setCardTypes] = useState<string[]>(['open_credit']);
   const [steps, setSteps] = useState<EditableStep[]>([]);
   const [selectedStepIdx, setSelectedStepIdx] = useState(0);
 
@@ -124,6 +126,8 @@ export function CardJourneyConfigEditor() {
     setJourneyName(row.name || '');
     setLgpdVersion(row.lgpd_version || '');
     setLgpdText(row.lgpd_text || '');
+    const loadedTypes = Array.isArray(row.card_types) && row.card_types.length > 0 ? row.card_types : ['open_credit'];
+    setCardTypes(loadedTypes);
     setSteps(Array.isArray(row.steps) ? row.steps : []);
     setSelectedStepIdx(0);
     const cfg = row.ai_config || {};
@@ -168,6 +172,19 @@ export function CardJourneyConfigEditor() {
     }
   };
 
+  const toggleCardType = (typeKey: 'open_credit' | 'private_label') => {
+    setCardTypes((prev) => {
+      if (prev.includes(typeKey)) {
+        if (prev.length <= 1) {
+          toast.error('A jornada precisa oferecer pelo menos 1 tipo de cartão.');
+          return prev;
+        }
+        return prev.filter((t) => t !== typeKey);
+      }
+      return [...prev, typeKey];
+    });
+  };
+
   const handleCreateNewJourney = async () => {
     if (!currentTenant?.id || !def) return;
     const nextNumber = allDefs.length + 1;
@@ -191,6 +208,7 @@ export function CardJourneyConfigEditor() {
           entry_step: def.entry_step || 'welcome',
           lgpd_version: lgpdVersion.trim() || def.lgpd_version,
           lgpd_text: lgpdText.trim() || def.lgpd_text,
+          card_types: cardTypes,
           steps,
           ai_config: {
             enabled: aiEnabled,
@@ -453,6 +471,7 @@ export function CardJourneyConfigEditor() {
           name: journeyName.trim() || def.name,
           lgpd_version: lgpdVersion.trim() || def.lgpd_version,
           lgpd_text: lgpdText.trim() || def.lgpd_text,
+          card_types: cardTypes,
           steps,
           ai_config: {
             enabled: aiEnabled,
@@ -469,7 +488,9 @@ export function CardJourneyConfigEditor() {
 
       if (error) throw error;
       setAllDefs((prev) =>
-        prev.map((d) => (d.id === def.id ? { ...d, name: journeyName.trim() || def.name, steps } : d))
+        prev.map((d) =>
+          d.id === def.id ? { ...d, name: journeyName.trim() || def.name, card_types: cardTypes, steps } : d
+        )
       );
       toast.success('Jornada atualizada! As mudanças já valem imediatamente na Simulação e no WhatsApp.');
     } catch (err: any) {
@@ -536,33 +557,64 @@ export function CardJourneyConfigEditor() {
         </div>
       </div>
 
-      {/* Seletor Multi-Jornada (Jornada 1, Jornada 2, ...) */}
-      <div className="bg-white border border-[#00B5B8]/40 rounded-xl p-4 shadow-xs grid grid-cols-1 md:grid-cols-2 gap-3">
-        <div className="space-y-1">
-          <Label className="text-xs font-bold text-[#044A52]">Jornada Selecionada ({allDefs.length} configuradas)</Label>
-          <select
-            value={def.id}
-            onChange={(e) => {
-              const found = allDefs.find((d) => d.id === e.target.value);
-              if (found) selectDefinition(found);
-            }}
-            className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs font-semibold"
-          >
-            {allDefs.map((d) => (
-              <option key={d.id} value={d.id}>
-                {d.name} ({Array.isArray(d.steps) ? d.steps.length : 0} etapas)
-              </option>
-            ))}
-          </select>
+      {/* Seletor Multi-Jornada (Jornada 1, Jornada 2, ...) + Tipos de Cartão */}
+      <div className="bg-white border border-[#00B5B8]/40 rounded-xl p-4 shadow-xs space-y-3">
+        <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+          <div className="space-y-1">
+            <Label className="text-xs font-bold text-[#044A52]">Jornada Selecionada ({allDefs.length} configuradas)</Label>
+            <select
+              value={def.id}
+              onChange={(e) => {
+                const found = allDefs.find((d) => d.id === e.target.value);
+                if (found) selectDefinition(found);
+              }}
+              className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs font-semibold"
+            >
+              {allDefs.map((d) => (
+                <option key={d.id} value={d.id}>
+                  {d.name} ({Array.isArray(d.steps) ? d.steps.length : 0} etapas)
+                </option>
+              ))}
+            </select>
+          </div>
+          <div className="space-y-1">
+            <Label className="text-xs font-bold text-[#044A52]">Nome de Exibição desta Jornada</Label>
+            <Input
+              value={journeyName}
+              onChange={(e) => setJourneyName(e.target.value)}
+              placeholder="Ex: Jornada 1 — Cartão no Caixa"
+              className="h-9 text-xs"
+            />
+          </div>
         </div>
-        <div className="space-y-1">
-          <Label className="text-xs font-bold text-[#044A52]">Nome de Exibição desta Jornada</Label>
-          <Input
-            value={journeyName}
-            onChange={(e) => setJourneyName(e.target.value)}
-            placeholder="Ex: Jornada 1 — Cartão no Caixa"
-            className="h-9 text-xs"
-          />
+
+        <div className="pt-2 border-t border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2">
+          <div>
+            <p className="text-xs font-bold text-[#044A52]">Tipos de Cartão Oferecidos nesta Jornada</p>
+            <p className="text-[11px] text-slate-500">
+              Por padrão apenas Cartão de Crédito. Se apenas 1 tipo estiver marcado, a jornada pula a pergunta de escolha do produto.
+            </p>
+          </div>
+          <div className="flex items-center gap-4 shrink-0">
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cardTypes.includes('open_credit')}
+                onChange={() => toggleCardType('open_credit')}
+                className="accent-[#00B5B8] h-4 w-4"
+              />
+              Cartão de Crédito
+            </label>
+            <label className="flex items-center gap-2 text-xs font-medium text-slate-800 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={cardTypes.includes('private_label')}
+                onChange={() => toggleCardType('private_label')}
+                className="accent-[#00B5B8] h-4 w-4"
+              />
+              Cartão da Loja (Private Label)
+            </label>
+          </div>
         </div>
       </div>
 
