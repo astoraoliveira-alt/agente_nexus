@@ -166,7 +166,7 @@ function adaptStepForCardTypes(step: JourneyStep, def: any, merchant: any): Jour
       `💰 *Sua oferta:* limite pré-aprovado de até *R$ {{decision.limit_fmt}}*, com liberação rápida e sem burocracia.\n` +
       `🏷️ *Seus descontos:* *{{merchant.discount_rule}}* no *{{merchant.name}}*.{{merchant.extra_benefit_block}}\n` +
       `💳 *Sobre o cartão:* *${singleLabel}* com pagamento prático por Pix, boleto ou app e ativação digital rápida.\n\n` +
-      `Como você já está pré-aprovado, é só confirmar para ativar sua oferta!`;
+      `Quer ativar agora ou prefere entender melhor os descontos e o cartão?`;
 
     return {
       ...step,
@@ -178,6 +178,16 @@ function adaptStepForCardTypes(step: JourneyStep, def: any, merchant: any): Jour
           value: singleType,
           save_as: "selected_product",
           next: "pre_approved_lgpd",
+        },
+        {
+          id: "pre_see_discounts",
+          title: "Entender os Descontos",
+          next: "pre_approved_discounts",
+        },
+        {
+          id: "pre_see_card",
+          title: "Entender o Cartão",
+          next: "pre_approved_card_info",
         },
       ],
     };
