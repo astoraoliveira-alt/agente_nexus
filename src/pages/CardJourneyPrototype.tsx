@@ -48,6 +48,16 @@ interface StoreItem {
   whatsapp_prefill_text: string;
 }
 
+interface PromoterItem {
+  id: string;
+  merchant_id: string;
+  store_id: string;
+  full_name: string;
+  cpf: string;
+  qr_code_slug: string;
+  whatsapp_prefill_text: string;
+}
+
 interface JourneyMeta {
   id: string;
   journey_key: string;
@@ -177,6 +187,7 @@ export default function CardJourneyPrototype() {
   const [loadingCatalog, setLoadingCatalog] = useState(true);
   const [merchants, setMerchants] = useState<MerchantItem[]>([]);
   const [stores, setStores] = useState<StoreItem[]>([]);
+  const [promoters, setPromoters] = useState<PromoterItem[]>([]);
   const [journeys, setJourneys] = useState<JourneyMeta[]>([]);
   const [selectedJourneyKey, setSelectedJourneyKey] = useState<string>('');
   const [journeyMeta, setJourneyMeta] = useState<JourneyMeta | null>(null);
@@ -185,6 +196,7 @@ export default function CardJourneyPrototype() {
   const [showDemoControls, setShowDemoControls] = useState(false);
   const [showLeadPanel, setShowLeadPanel] = useState(false);
   const [selectedStoreSlug, setSelectedStoreSlug] = useState<string>('');
+  const [selectedPromoterSlug, setSelectedPromoterSlug] = useState<string>('');
   const [mockDecision, setMockDecision] = useState<'approved' | 'pre_approved' | 'denied'>('approved');
   const [mockLimit, setMockLimit] = useState<string>('1850');
 
@@ -226,7 +238,10 @@ export default function CardJourneyPrototype() {
         if (error) throw error;
         if (!mounted) return;
         setMerchants(data?.merchants || []);
-        setStores(data?.stores || []);
+        const loadedStores: StoreItem[] = data?.stores || [];
+        const loadedPromoters: PromoterItem[] = data?.promoters || [];
+        setStores(loadedStores);
+        setPromoters(loadedPromoters);
         const jList: JourneyMeta[] = Array.isArray(data?.journeys)
           ? data.journeys
           : data?.journey
@@ -237,8 +252,10 @@ export default function CardJourneyPrototype() {
         if (jList.length > 0) {
           setSelectedJourneyKey(jList[0].journey_key);
         }
-        if (data?.stores?.length > 0) {
-          setSelectedStoreSlug(data.stores[0].qr_code_slug);
+        if (loadedStores.length > 0) {
+          setSelectedStoreSlug(loadedStores[0].qr_code_slug);
+          const firstStorePromoter = loadedPromoters.find((p) => p.store_id === loadedStores[0].id);
+          setSelectedPromoterSlug(firstStorePromoter?.qr_code_slug || '');
         }
       } catch (err: any) {
         if (mounted) {
@@ -257,10 +274,17 @@ export default function CardJourneyPrototype() {
   const selectedStore = stores.find((s) => s.qr_code_slug === selectedStoreSlug) || stores[0] || null;
   const selectedMerchant =
     merchants.find((m) => m.id === selectedStore?.merchant_id) || merchants[0] || null;
+  const storePromoters = promoters.filter((p) => p.store_id === selectedStore?.id);
+  const selectedPromoter =
+    storePromoters.find((p) => p.qr_code_slug === selectedPromoterSlug) || storePromoters[0] || null;
+
+  const activeQrSlug = selectedPromoter?.qr_code_slug || selectedStore?.qr_code_slug || '';
+  const activePrefillText =
+    selectedPromoter?.whatsapp_prefill_text || selectedStore?.whatsapp_prefill_text || '';
 
   const qrUrl = selectedStore
     ? `https://wa.me/${selectedStore.whatsapp_number || '5511999990001'}?text=${encodeURIComponent(
-        selectedStore.whatsapp_prefill_text
+        activePrefillText
       )}`
     : '';
 
@@ -291,7 +315,8 @@ export default function CardJourneyPrototype() {
         body: {
           action: 'start',
           mode: 'prototype',
-          store_slug: selectedStore.qr_code_slug,
+          store_slug: activeQrSlug || selectedStore.qr_code_slug,
+          promoter_slug: selectedPromoter?.qr_code_slug || undefined,
           journey_key: selectedJourneyKey || undefined,
           mock_decision: mockDecision,
           mock_limit: Number(mockLimit) || 1850,
@@ -486,7 +511,11 @@ export default function CardJourneyPrototype() {
               <select
                 value={selectedStoreSlug}
                 onChange={(e) => {
-                  setSelectedStoreSlug(e.target.value);
+                  const newSlug = e.target.value;
+                  setSelectedStoreSlug(newSlug);
+                  const st = stores.find((s) => s.qr_code_slug === newSlug);
+                  const firstPr = st ? promoters.find((p) => p.store_id === st.id) : null;
+                  setSelectedPromoterSlug(firstPr?.qr_code_slug || '');
                   resetSimulation();
                 }}
                 className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
@@ -578,6 +607,29 @@ export default function CardJourneyPrototype() {
                 )}
               </div>
 
+              {/* Seletor de Promotor (QR Code individual para comissionamento) */}
+              {storePromoters.length > 0 && (
+                <div className="space-y-1">
+                  <Label className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">
+                    Promotor no Caixa (Comissionamento Individual)
+                  </Label>
+                  <select
+                    value={selectedPromoter?.qr_code_slug || ''}
+                    onChange={(e) => {
+                      setSelectedPromoterSlug(e.target.value);
+                      resetSimulation();
+                    }}
+                    className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs font-medium"
+                  >
+                    {storePromoters.map((pr) => (
+                      <option key={pr.id} value={pr.qr_code_slug}>
+                        {pr.full_name} — QR {pr.qr_code_slug}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
               {/* Script do Operador */}
               <div className="rounded-xl bg-slate-50 dark:bg-slate-900/60 border border-border p-4 space-y-2">
                 <p className="text-[11px] uppercase tracking-wider font-semibold text-muted-foreground">
@@ -651,7 +703,14 @@ export default function CardJourneyPrototype() {
                     <p className="font-medium text-foreground">
                       {selectedMerchant?.name} · {selectedStore?.name}
                     </p>
-                    <p className="text-[11px]">Código da loja: {selectedStore?.qr_code_slug}</p>
+                    {selectedPromoter && (
+                      <p className="text-xs font-semibold text-[#007D82]">
+                        Promotor: {selectedPromoter.full_name}
+                      </p>
+                    )}
+                    <p className="text-[11px] font-mono">
+                      Código Único: {activeQrSlug}
+                    </p>
                   </div>
                 </div>
               )}

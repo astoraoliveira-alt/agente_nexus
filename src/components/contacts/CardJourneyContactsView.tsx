@@ -33,8 +33,10 @@ interface CardLeadRow {
   last_step_reached: string | null;
   created_at: string;
   merchant_id: string;
+  promoter_id?: string | null;
   card_merchants?: { name: string } | null;
   card_stores?: { name: string; qr_code_slug: string } | null;
+  card_promoters?: { full_name: string; cpf: string; qr_code_slug: string } | null;
 }
 
 function formatCpf(raw?: string | null, masked = true) {
@@ -48,6 +50,8 @@ function formatStatus(status: string) {
   switch (status) {
     case 'approved':
       return { label: 'Aprovado', cls: 'bg-emerald-50 text-emerald-700 border-emerald-200' };
+    case 'pre_approved':
+      return { label: 'Pré-Aprovado', cls: 'bg-[#00B5B8]/15 text-[#044A52] border-[#00B5B8]/40' };
     case 'pending':
       return { label: 'Em análise', cls: 'bg-amber-50 text-amber-700 border-amber-200' };
     case 'denied':
@@ -92,7 +96,7 @@ export function CardJourneyContactsView() {
       const { data, error } = await supabase
         .from('card_journey_leads')
         .select(
-          'id, mode, phone, full_name, cpf, selected_product, income_bracket, has_credit_card, lgpd_accepted, lgpd_accepted_at, lgpd_version, decision_status, approved_limit, last_step_reached, created_at, merchant_id, card_merchants(name), card_stores(name, qr_code_slug)'
+          'id, mode, phone, full_name, cpf, selected_product, income_bracket, has_credit_card, lgpd_accepted, lgpd_accepted_at, lgpd_version, decision_status, approved_limit, last_step_reached, created_at, merchant_id, promoter_id, card_merchants(name), card_stores(name, qr_code_slug), card_promoters(full_name, cpf, qr_code_slug)'
         )
         .eq('tenant_id', currentTenant.id)
         .order('created_at', { ascending: false })
@@ -132,7 +136,10 @@ export function CardJourneyContactsView() {
         (l.cpf || '').includes(q.replace(/\D/g, '') || q) ||
         (l.phone || '').includes(q) ||
         (l.card_merchants?.name || '').toLowerCase().includes(q) ||
-        (l.card_stores?.qr_code_slug || '').toLowerCase().includes(q)
+        (l.card_stores?.qr_code_slug || '').toLowerCase().includes(q) ||
+        (l.card_promoters?.full_name || '').toLowerCase().includes(q) ||
+        (l.card_promoters?.cpf || '').includes(q.replace(/\D/g, '') || q) ||
+        (l.card_promoters?.qr_code_slug || '').toLowerCase().includes(q)
       );
     });
   }, [leads, search, statusFilter, productFilter, merchantFilter]);
@@ -145,6 +152,9 @@ export function CardJourneyContactsView() {
       'Telefone',
       'Supermercado',
       'Loja',
+      'Promotor',
+      'CPF Promotor',
+      'Código QR',
       'Cartão',
       'Renda',
       'LGPD Aceito',
@@ -160,6 +170,9 @@ export function CardJourneyContactsView() {
       l.phone || '',
       l.card_merchants?.name || '',
       l.card_stores?.name || '',
+      l.card_promoters?.full_name || '',
+      l.card_promoters?.cpf ? formatCpf(l.card_promoters.cpf, maskingEnabled) : '',
+      l.card_promoters?.qr_code_slug || l.card_stores?.qr_code_slug || '',
       formatProduct(l.selected_product),
       formatIncome(l.income_bracket),
       l.lgpd_accepted ? 'Sim' : 'Não',
@@ -286,6 +299,7 @@ export function CardJourneyContactsView() {
                   <th className="text-left px-4 py-3">Cliente</th>
                   <th className="text-left px-3 py-3">CPF</th>
                   <th className="text-left px-3 py-3">Supermercado / Loja</th>
+                  <th className="text-left px-3 py-3">Promotor (Comissão)</th>
                   <th className="text-left px-3 py-3">Cartão</th>
                   <th className="text-left px-3 py-3">Renda</th>
                   <th className="text-left px-3 py-3">LGPD</th>
@@ -318,8 +332,18 @@ export function CardJourneyContactsView() {
                           <Store className="h-3.5 w-3.5 text-[#00B5B8] shrink-0" />
                           {l.card_merchants?.name || '—'}
                         </p>
-                        {l.card_stores?.qr_code_slug && (
-                          <p className="text-[10px] font-mono text-slate-400">{l.card_stores.qr_code_slug}</p>
+                        <p className="text-[10px] text-slate-500">{l.card_stores?.name || '—'}</p>
+                      </td>
+                      <td className="px-3 py-3">
+                        {l.card_promoters ? (
+                          <div>
+                            <p className="font-semibold text-[#044A52]">{l.card_promoters.full_name}</p>
+                            <p className="text-[10px] font-mono text-slate-400">
+                              {formatCpf(l.card_promoters.cpf, maskingEnabled)} · {l.card_promoters.qr_code_slug}
+                            </p>
+                          </div>
+                        ) : (
+                          <span className="text-slate-400">—</span>
                         )}
                       </td>
                       <td className="px-3 py-3">

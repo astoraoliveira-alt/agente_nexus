@@ -605,6 +605,19 @@ serve(async (req) => {
           (merchantOrder.get(a.merchant_id) ?? 999) - (merchantOrder.get(b.merchant_id) ?? 999)
       );
 
+      const { data: promotersRaw } = await supabase
+        .from("card_promoters")
+        .select("id, merchant_id, store_id, full_name, cpf, qr_code_slug, whatsapp_prefill_text")
+        .eq("tenant_id", tenantId)
+        .eq("is_active", true)
+        .order("created_at", { ascending: true });
+
+      const storeOrder = new Map((stores || []).map((s: any, idx: number) => [s.id, idx]));
+      const promoters = (promotersRaw || []).sort(
+        (a: any, b: any) =>
+          (storeOrder.get(a.store_id) ?? 999) - (storeOrder.get(b.store_id) ?? 999)
+      );
+
       const { data: defs } = await supabase
         .from("journey_definitions")
         .select("id, journey_key, version, name, lgpd_version, card_types, steps")
@@ -627,6 +640,7 @@ serve(async (req) => {
         tenant_id: tenantId,
         merchants: merchants || [],
         stores: stores || [],
+        promoters: promoters || [],
         journeys: journeysList,
         journey: journeysList[0] || null,
       });
@@ -634,7 +648,7 @@ serve(async (req) => {
 
     // ─── ACTION 2: START SESSION (QR Code Scanned / Clicked) ───
     if (action === "start") {
-      const storeSlug = String(body.store_slug || "").trim();
+      const qrSlug = String(body.promoter_slug || body.qr_code_slug || body.store_slug || "").trim();
       const mode = body.mode === "production" ? "production" : "prototype";
       const randomSimPhone = `55119${String(Date.now()).slice(-8)}`;
       const phone = String(body.phone || (mode === "prototype" ? randomSimPhone : "5511999998888")).replace(/\D/g, "");
@@ -646,19 +660,37 @@ serve(async (req) => {
         : "approved";
       const mockLimit = Number(body.mock_limit) > 0 ? Number(body.mock_limit) : 1850;
 
-      if (!storeSlug) {
-        return jsonResponse({ ok: false, error: "store_slug é obrigatório" }, 400);
+      if (!qrSlug) {
+        return jsonResponse({ ok: false, error: "store_slug ou promoter_slug é obrigatório" }, 400);
       }
 
-      const { data: store, error: storeErr } = await supabase
-        .from("card_stores")
-        .select("*, card_merchants(*)")
-        .eq("qr_code_slug", storeSlug)
+      // 1) Try resolving unique Promoter QR Code first (commission attribution)
+      let promoter: any = null;
+      let store: any = null;
+
+      const { data: promoterHit } = await supabase
+        .from("card_promoters")
+        .select("*, card_stores(*, card_merchants(*))")
+        .eq("qr_code_slug", qrSlug)
         .eq("is_active", true)
         .maybeSingle();
 
-      if (storeErr || !store || !store.card_merchants) {
-        return jsonResponse({ ok: false, error: "Loja / QR Code não encontrado" }, 404);
+      if (promoterHit && promoterHit.card_stores && promoterHit.card_stores.card_merchants) {
+        promoter = promoterHit;
+        store = promoterHit.card_stores;
+      } else {
+        // 2) Fallback: legacy store-level QR Code
+        const { data: storeHit } = await supabase
+          .from("card_stores")
+          .select("*, card_merchants(*)")
+          .eq("qr_code_slug", qrSlug)
+          .eq("is_active", true)
+          .maybeSingle();
+        store = storeHit;
+      }
+
+      if (!store || !store.card_merchants) {
+        return jsonResponse({ ok: false, error: "Promotor / Loja / QR Code não encontrado" }, 404);
       }
 
       const merchant = store.card_merchants;
@@ -699,6 +731,10 @@ serve(async (req) => {
         store_cnpj: store.cnpj || merchant.cnpj || null,
         merchant_name: merchant.name,
         merchant_cnpj: merchant.cnpj || null,
+        promoter_id: promoter?.id || null,
+        promoter_name: promoter?.full_name || null,
+        promoter_cpf: promoter?.cpf || null,
+        promoter_qr_slug: promoter?.qr_code_slug || null,
         has_extra_benefit: merchant.has_extra_benefit,
         journey_key: def.journey_key,
         journey_name: def.name,
@@ -709,7 +745,7 @@ serve(async (req) => {
         approved_limit: mockDecision === "pre_approved" ? mockLimit : null,
       };
 
-      const userOpeningText = incomingText || store.whatsapp_prefill_text;
+      const userOpeningText = incomingText || promoter?.whatsapp_prefill_text || store.whatsapp_prefill_text;
       const welcomeText = interpolateTemplate(entryStep.text, merchant, contextData, def);
       const entryPrompt = buildStepPrompt(entryStep, welcomeText);
 
@@ -751,6 +787,7 @@ serve(async (req) => {
           journey_definition_id: def.id,
           merchant_id: merchant.id,
           store_id: store.id,
+          promoter_id: promoter?.id || null,
           conversation_id: conversationId,
           mode,
           phone,
@@ -774,6 +811,7 @@ serve(async (req) => {
           session_id: session.id,
           merchant_id: merchant.id,
           store_id: store.id,
+          promoter_id: promoter?.id || null,
           mode,
           phone,
           ...(defaultSelectedProduct ? { selected_product: defaultSelectedProduct } : {}),

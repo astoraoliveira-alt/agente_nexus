@@ -22,6 +22,9 @@ import {
   Sparkles,
   Loader2,
   Sliders,
+  Trophy,
+  MapPin,
+  UserCheck,
 } from 'lucide-react';
 import {
   ResponsiveContainer,
@@ -64,6 +67,42 @@ interface AcquisitionStats {
     lgpd_accepted: number;
     approved: number;
     pending: number;
+    denied: number;
+    abandoned: number;
+    avg_approved_limit: number;
+    conversion_rate_pct: number;
+    approval_rate_pct: number;
+  }>;
+  by_store?: Array<{
+    store_id: string;
+    store_name: string;
+    store_slug: string;
+    merchant_id: string;
+    merchant_name: string;
+    promoters_count: number;
+    qr_scans: number;
+    registered: number;
+    lgpd_accepted: number;
+    approved: number;
+    denied: number;
+    abandoned: number;
+    avg_approved_limit: number;
+    conversion_rate_pct: number;
+    approval_rate_pct: number;
+  }>;
+  by_promoter?: Array<{
+    promoter_id: string;
+    promoter_name: string;
+    promoter_cpf: string;
+    promoter_qr_slug: string;
+    store_id: string;
+    store_name: string;
+    merchant_id: string;
+    merchant_name: string;
+    qr_scans: number;
+    registered: number;
+    lgpd_accepted: number;
+    approved: number;
     denied: number;
     abandoned: number;
     avg_approved_limit: number;
@@ -131,6 +170,7 @@ export function CardAcquisitionDashboard() {
   const [selectedMonth, setSelectedMonth] = useState<string>(() => monthOptions[0]?.value || '');
   const [modeFilter, setModeFilter] = useState<'all' | 'production' | 'prototype'>('all');
   const [selectedMerchantId, setSelectedMerchantId] = useState<string>('all');
+  const [selectedRankingStoreId, setSelectedRankingStoreId] = useState<string>('all');
   const [stats, setStats] = useState<AcquisitionStats | null>(null);
   const [loading, setLoading] = useState(true);
   const [refreshTick, setRefreshTick] = useState(0);
@@ -665,13 +705,13 @@ export function CardAcquisitionDashboard() {
                   </div>
                 )}
 
-                {/* Comparativo entre Supermercados */}
+                {/* Comparativo entre Redes (Supermercados) */}
                 <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
                   <div className="p-5 border-b border-slate-100 flex items-center justify-between">
                     <div>
-                      <h3 className="text-sm font-bold text-slate-900">Comparativo de Desempenho por Supermercado</h3>
+                      <h3 className="text-sm font-bold text-slate-900">Ranking de Desempenho por Rede (Supermercado)</h3>
                       <p className="text-xs text-slate-500">
-                        Compare onde a parceria converte mais clientes em cartões aprovados
+                        Compare o resultado consolidado de cada rede parceira
                       </p>
                     </div>
                   </div>
@@ -725,6 +765,146 @@ export function CardAcquisitionDashboard() {
                             </td>
                           </tr>
                         ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Ranking por Loja (Unidades da Rede) */}
+                <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                  <div className="p-5 border-b border-slate-100 flex items-center justify-between">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                        <MapPin className="h-4 w-4 text-[#00B5B8]" />
+                        Ranking por Loja / Unidade
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Desempenho individual de cada loja dentro da rede selecionada
+                      </p>
+                    </div>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="text-left px-4 py-3 w-12">#</th>
+                          <th className="text-left px-3 py-3">Loja / Unidade</th>
+                          <th className="text-left px-3 py-3">Rede</th>
+                          <th className="text-right px-3 py-3">Promotores</th>
+                          <th className="text-right px-3 py-3">QR Escaneados</th>
+                          <th className="text-right px-3 py-3">Cadastros</th>
+                          <th className="text-right px-3 py-3">Aprovados</th>
+                          <th className="text-right px-3 py-3">Limite Médio</th>
+                          <th className="text-right px-4 py-3">Conversão</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(stats?.by_store || []).map((st, idx) => (
+                          <tr key={st.store_id} className="hover:bg-slate-50/70">
+                            <td className="px-4 py-3 font-extrabold text-[#044A52]">#{idx + 1}</td>
+                            <td className="px-3 py-3">
+                              <p className="font-bold text-slate-900">{st.store_name}</p>
+                              <p className="text-[10px] font-mono text-slate-400">{st.store_slug}</p>
+                            </td>
+                            <td className="px-3 py-3 font-medium text-slate-700">{st.merchant_name}</td>
+                            <td className="px-3 py-3 text-right text-slate-600">{st.promoters_count}</td>
+                            <td className="px-3 py-3 text-right font-semibold">{st.qr_scans}</td>
+                            <td className="px-3 py-3 text-right">{st.registered}</td>
+                            <td className="px-3 py-3 text-right font-bold text-emerald-700">{st.approved}</td>
+                            <td className="px-3 py-3 text-right font-semibold text-[#044A52]">
+                              R$ {Number(st.avg_approved_limit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                            </td>
+                            <td className="px-4 py-3 text-right">
+                              <Badge
+                                variant="outline"
+                                className="bg-[#00B5B8]/10 text-[#044A52] border-[#00B5B8]/40 font-bold text-[11px]"
+                              >
+                                {st.conversion_rate_pct}%
+                              </Badge>
+                            </td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+
+                {/* Ranking de Promotores (Comissionamento — Visão Rede e Visão Loja) */}
+                <div className="bg-white border border-slate-200 rounded-xl shadow-xs overflow-hidden">
+                  <div className="p-5 border-b border-slate-100 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
+                    <div>
+                      <h3 className="text-sm font-bold text-slate-900 flex items-center gap-1.5">
+                        <Trophy className="h-4 w-4 text-amber-500" />
+                        Ranking de Promotores (Comissionamento)
+                      </h3>
+                      <p className="text-xs text-slate-500">
+                        Alterne entre o ranking geral da rede ou filtre por uma loja específica
+                      </p>
+                    </div>
+                    <select
+                      value={selectedRankingStoreId}
+                      onChange={(e) => setSelectedRankingStoreId(e.target.value)}
+                      className="h-8 rounded-md border border-input bg-background px-2.5 text-xs font-medium"
+                    >
+                      <option value="all">Ranking Geral da Rede (Todas as Lojas)</option>
+                      {(stats?.by_store || []).map((st) => (
+                        <option key={st.store_id} value={st.store_id}>
+                          Somente: {st.merchant_name} — {st.store_name}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-xs">
+                      <thead className="bg-slate-50 text-slate-500 uppercase text-[10px] font-bold border-b border-slate-200">
+                        <tr>
+                          <th className="text-left px-4 py-3 w-12">#</th>
+                          <th className="text-left px-3 py-3">Promotor</th>
+                          <th className="text-left px-3 py-3">Rede / Loja</th>
+                          <th className="text-right px-3 py-3">QR Escaneados</th>
+                          <th className="text-right px-3 py-3">Cadastros</th>
+                          <th className="text-right px-3 py-3">Opt-in LGPD</th>
+                          <th className="text-right px-3 py-3">Aprovados</th>
+                          <th className="text-right px-3 py-3">Limite Médio</th>
+                          <th className="text-right px-4 py-3">Conversão</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {(stats?.by_promoter || [])
+                          .filter((p) => selectedRankingStoreId === 'all' || p.store_id === selectedRankingStoreId)
+                          .map((p, idx) => (
+                            <tr key={p.promoter_id} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-3 font-extrabold text-[#044A52]">#{idx + 1}</td>
+                              <td className="px-3 py-3">
+                                <p className="font-bold text-slate-900 flex items-center gap-1.5">
+                                  <UserCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                  {p.promoter_name}
+                                </p>
+                                <p className="text-[10px] font-mono text-slate-400">
+                                  CPF: ***.{p.promoter_cpf.slice(3, 6)}.{p.promoter_cpf.slice(6, 9)}-** · {p.promoter_qr_slug}
+                                </p>
+                              </td>
+                              <td className="px-3 py-3">
+                                <p className="font-semibold text-slate-800">{p.merchant_name}</p>
+                                <p className="text-[10px] text-slate-500">{p.store_name}</p>
+                              </td>
+                              <td className="px-3 py-3 text-right font-semibold">{p.qr_scans}</td>
+                              <td className="px-3 py-3 text-right">{p.registered}</td>
+                              <td className="px-3 py-3 text-right">{p.lgpd_accepted}</td>
+                              <td className="px-3 py-3 text-right font-bold text-emerald-700">{p.approved}</td>
+                              <td className="px-3 py-3 text-right font-semibold text-[#044A52]">
+                                R$ {Number(p.avg_approved_limit || 0).toLocaleString('pt-BR', { minimumFractionDigits: 2 })}
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <Badge
+                                  variant="outline"
+                                  className="bg-[#00B5B8]/10 text-[#044A52] border-[#00B5B8]/40 font-bold text-[11px]"
+                                >
+                                  {p.conversion_rate_pct}%
+                                </Badge>
+                              </td>
+                            </tr>
+                          ))}
                       </tbody>
                     </table>
                   </div>

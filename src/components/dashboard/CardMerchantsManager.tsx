@@ -13,6 +13,9 @@ import {
   Loader2,
   MapPin,
   X,
+  UserPlus,
+  UserCheck,
+  Trash2,
 } from 'lucide-react';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
@@ -45,6 +48,32 @@ interface StoreRow {
   is_active: boolean;
 }
 
+interface PromoterRow {
+  id: string;
+  tenant_id: string;
+  merchant_id: string;
+  store_id: string;
+  full_name: string;
+  cpf: string;
+  qr_code_slug: string;
+  whatsapp_prefill_text: string;
+  is_active: boolean;
+}
+
+function formatCpfMasked(raw?: string | null) {
+  const d = String(raw || '').replace(/\D/g, '');
+  if (d.length !== 11) return raw || '';
+  return `***.${d.slice(3, 6)}.${d.slice(6, 9)}-**`;
+}
+
+function maskCpfInput(raw: string) {
+  const d = raw.replace(/\D/g, '').slice(0, 11);
+  if (d.length <= 3) return d;
+  if (d.length <= 6) return `${d.slice(0, 3)}.${d.slice(3)}`;
+  if (d.length <= 9) return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6)}`;
+  return `${d.slice(0, 3)}.${d.slice(3, 6)}.${d.slice(6, 9)}-${d.slice(9)}`;
+}
+
 function formatCnpjDisplay(raw?: string | null) {
   const d = String(raw || '').replace(/\D/g, '');
   if (d.length !== 14) return raw || '';
@@ -69,6 +98,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
   const [loading, setLoading] = useState(true);
   const [merchants, setMerchants] = useState<MerchantRow[]>([]);
   const [stores, setStores] = useState<StoreRow[]>([]);
+  const [promoters, setPromoters] = useState<PromoterRow[]>([]);
 
   // Merchant modal
   const [merchantModalOpen, setMerchantModalOpen] = useState(false);
@@ -89,29 +119,45 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
   const [sWhatsapp, setSWhatsapp] = useState('5511999990001');
   const [savingStore, setSavingStore] = useState(false);
 
-  // QR preview modal
-  const [qrPreview, setQrPreview] = useState<{ store: StoreRow; merchant: MerchantRow } | null>(null);
+  // Promoter modal
+  const [promoterModalTarget, setPromoterModalTarget] = useState<{ store: StoreRow; merchant: MerchantRow } | null>(null);
+  const [pName, setPName] = useState('');
+  const [pCpf, setPCpf] = useState('');
+  const [savingPromoter, setSavingPromoter] = useState(false);
+
+  // QR preview modal (always per-promoter for commission tracking)
+  const [qrPreview, setQrPreview] = useState<{ promoter: PromoterRow; store: StoreRow; merchant: MerchantRow } | null>(null);
 
   const loadData = async () => {
     if (!currentTenant?.id) return;
     setLoading(true);
     try {
-      const [mRes, sRes] = await Promise.all([
+      const [mRes, sRes, pRes] = await Promise.all([
         supabase
           .from('card_merchants')
           .select('*')
           .eq('tenant_id', currentTenant.id)
+          .eq('is_active', true)
+          .order('is_default', { ascending: false })
           .order('created_at', { ascending: true }),
         supabase
           .from('card_stores')
           .select('*')
           .eq('tenant_id', currentTenant.id)
+          .eq('is_active', true)
+          .order('created_at', { ascending: true }),
+        supabase
+          .from('card_promoters')
+          .select('*')
+          .eq('tenant_id', currentTenant.id)
+          .eq('is_active', true)
           .order('created_at', { ascending: true }),
       ]);
       setMerchants((mRes.data || []) as MerchantRow[]);
       setStores((sRes.data || []) as StoreRow[]);
+      setPromoters((pRes.data || []) as PromoterRow[]);
     } catch {
-      toast.error('Erro ao carregar supermercados e lojas.');
+      toast.error('Erro ao carregar redes, lojas e promotores.');
     } finally {
       setLoading(false);
     }
@@ -251,6 +297,77 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
     }
   };
 
+  const openPromoterModal = (store: StoreRow, merchant: MerchantRow) => {
+    setPromoterModalTarget({ store, merchant });
+    setPName('');
+    setPCpf('');
+  };
+
+  const handleSavePromoter = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!currentTenant?.id || !promoterModalTarget) return;
+    const cleanName = pName.trim();
+    const cleanCpf = pCpf.replace(/\D/g, '');
+    if (cleanName.split(/\s+/).length < 2) {
+      toast.error('Informe o nome completo (nome e sobrenome) do promotor.');
+      return;
+    }
+    if (cleanCpf.length !== 11) {
+      toast.error('O CPF do promotor deve ter 11 dígitos.');
+      return;
+    }
+
+    setSavingPromoter(true);
+    try {
+      const { store, merchant } = promoterModalTarget;
+      const storePromoters = promoters.filter((p) => p.store_id === store.id);
+      const nextNum = String(storePromoters.length + 1).padStart(2, '0');
+      const uniqueSuffix = cleanCpf.slice(-3);
+      let qrSlug = `${store.qr_code_slug}-P${nextNum}`;
+      if (promoters.some((p) => p.qr_code_slug === qrSlug)) {
+        qrSlug = `${store.qr_code_slug}-P${nextNum}${uniqueSuffix}`;
+      }
+      const prefill = `Olá! Quero o desconto da minha próxima compra no ${merchant.name} [${qrSlug}]`;
+
+      const { error } = await supabase.from('card_promoters').insert({
+        tenant_id: currentTenant.id,
+        merchant_id: merchant.id,
+        store_id: store.id,
+        full_name: cleanName,
+        cpf: cleanCpf,
+        qr_code_slug: qrSlug,
+        whatsapp_prefill_text: prefill,
+        is_active: true,
+      });
+      if (error) throw error;
+      toast.success(`Promotor "${cleanName}" cadastrado com QR Code exclusivo (${qrSlug})!`);
+      setPromoterModalTarget(null);
+      await loadData();
+      onChanged?.();
+    } catch (err: any) {
+      toast.error(err?.message || 'Erro ao cadastrar promotor (verifique se o CPF já existe nesta loja).');
+    } finally {
+      setSavingPromoter(false);
+    }
+  };
+
+  const handleDeactivatePromoter = async (promoter: PromoterRow) => {
+    if (!window.confirm(`Desativar o promotor "${promoter.full_name}"? O histórico de leads dele será preservado.`)) {
+      return;
+    }
+    const { error } = await supabase
+      .from('card_promoters')
+      .update({ is_active: false, updated_at: new Date().toISOString() })
+      .eq('id', promoter.id);
+    if (error) {
+      toast.error('Erro ao desativar promotor.');
+      return;
+    }
+    toast.success('Promotor desativado.');
+    await loadData();
+    onChanged?.();
+  };
+
   const handleDownloadQrSvg = (slug: string) => {
     const svgEl = document.getElementById('afinz-printable-qr-svg');
     if (!svgEl) return;
@@ -278,9 +395,9 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
     <div className="space-y-5">
       <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3">
         <div>
-          <h2 className="text-base font-bold text-slate-900">Supermercados Parceiros, Lojas e QR Codes</h2>
+          <h2 className="text-base font-bold text-slate-900">Redes, Lojas e Promotores (QR Code Individual)</h2>
           <p className="text-xs text-slate-500">
-            Configure os benefícios de cada rede e gere o QR Code exclusivo para exibir nos caixas.
+            Cadastre os supermercados, suas lojas e cada promotor com CPF para gerar QR Codes únicos com rastreio de comissão.
           </p>
         </div>
         <Button
@@ -289,7 +406,7 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
           className="bg-[#00B5B8] hover:bg-[#009b9e] text-white font-semibold gap-1.5"
         >
           <Plus className="h-4 w-4" />
-          Novo Supermercado
+          Nova Rede / Supermercado
         </Button>
       </div>
 
@@ -373,33 +490,89 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
                     {merchantStores.length === 0 ? (
                       <p className="text-xs text-slate-400 italic py-2">Nenhuma loja cadastrada.</p>
                     ) : (
-                      <div className="space-y-1.5">
-                        {merchantStores.map((st) => (
-                          <div
-                            key={st.id}
-                            className="flex items-center justify-between gap-2 px-3 py-2 rounded-lg bg-slate-50 border border-slate-200/80"
-                          >
-                            <div className="min-w-0">
-                              <p className="text-xs font-semibold text-slate-800 flex items-center gap-1.5 truncate">
-                                <MapPin className="h-3.5 w-3.5 text-[#00B5B8] shrink-0" />
-                                {st.name}
-                              </p>
-                              <p className="text-[11px] text-slate-500 font-mono">
-                                QR: {st.qr_code_slug}
-                                {st.cnpj ? ` · CNPJ: ${formatCnpjDisplay(st.cnpj)}` : ''}
-                              </p>
-                            </div>
-                            <Button
-                              size="sm"
-                              variant="outline"
-                              onClick={() => setQrPreview({ store: st, merchant })}
-                              className="h-7 text-[11px] gap-1.5 border-[#00B5B8]/50 text-[#044A52] hover:bg-[#00B5B8]/10 shrink-0"
+                      <div className="space-y-2.5">
+                        {merchantStores.map((st) => {
+                          const storePromoters = promoters.filter((p) => p.store_id === st.id);
+                          return (
+                            <div
+                              key={st.id}
+                              className="p-3 rounded-lg bg-slate-50 border border-slate-200/80 space-y-2.5"
                             >
-                              <QrCode className="h-3.5 w-3.5" />
-                              Ver QR Code
-                            </Button>
-                          </div>
-                        ))}
+                              <div className="flex items-center justify-between gap-2">
+                                <div className="min-w-0">
+                                  <p className="text-xs font-bold text-slate-800 flex items-center gap-1.5 truncate">
+                                    <MapPin className="h-3.5 w-3.5 text-[#00B5B8] shrink-0" />
+                                    {st.name}
+                                  </p>
+                                  <p className="text-[11px] text-slate-500 font-mono">
+                                    Cód. Loja: {st.qr_code_slug}
+                                    {st.cnpj ? ` · CNPJ: ${formatCnpjDisplay(st.cnpj)}` : ''}
+                                  </p>
+                                </div>
+                                <Button
+                                  size="sm"
+                                  variant="outline"
+                                  onClick={() => openPromoterModal(st, merchant)}
+                                  className="h-7 text-[11px] gap-1 border-[#00B5B8]/60 text-[#044A52] hover:bg-[#00B5B8]/10 shrink-0 font-semibold"
+                                >
+                                  <UserPlus className="h-3.5 w-3.5" />
+                                  + Promotor
+                                </Button>
+                              </div>
+
+                              {/* Lista de Promotores da Loja (QR Code individual) */}
+                              <div className="pt-2 border-t border-slate-200/70 space-y-1.5">
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-slate-500">
+                                  Promotores desta loja ({storePromoters.length})
+                                </p>
+                                {storePromoters.length === 0 ? (
+                                  <p className="text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-md px-2.5 py-1.5">
+                                    Cadastre um promotor nesta loja para gerar o QR Code individual com comissionamento.
+                                  </p>
+                                ) : (
+                                  <div className="space-y-1.5">
+                                    {storePromoters.map((pr) => (
+                                      <div
+                                        key={pr.id}
+                                        className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-md bg-white border border-slate-200"
+                                      >
+                                        <div className="min-w-0">
+                                          <p className="text-xs font-semibold text-slate-800 flex items-center gap-1.5 truncate">
+                                            <UserCheck className="h-3.5 w-3.5 text-emerald-600 shrink-0" />
+                                            {pr.full_name}
+                                          </p>
+                                          <p className="text-[10px] text-slate-500 font-mono">
+                                            CPF: {formatCpfMasked(pr.cpf)} · QR: {pr.qr_code_slug}
+                                          </p>
+                                        </div>
+                                        <div className="flex items-center gap-1 shrink-0">
+                                          <Button
+                                            size="sm"
+                                            variant="outline"
+                                            onClick={() => setQrPreview({ promoter: pr, store: st, merchant })}
+                                            className="h-7 text-[11px] gap-1 border-[#044A52]/40 text-[#044A52] hover:bg-[#044A52]/5"
+                                          >
+                                            <QrCode className="h-3.5 w-3.5" />
+                                            QR Code
+                                          </Button>
+                                          <Button
+                                            size="icon"
+                                            variant="ghost"
+                                            onClick={() => handleDeactivatePromoter(pr)}
+                                            className="h-7 w-7 text-slate-400 hover:text-rose-600"
+                                            title="Desativar promotor"
+                                          >
+                                            <Trash2 className="h-3.5 w-3.5" />
+                                          </Button>
+                                        </div>
+                                      </div>
+                                    ))}
+                                  </div>
+                                )}
+                              </div>
+                            </div>
+                          );
+                        })}
                       </div>
                     )}
                   </div>
@@ -580,29 +753,97 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
         </div>
       )}
 
-      {/* Modal: Visualizar / Baixar / Imprimir QR Code do Caixa */}
+      {/* Modal: Cadastrar Promotor na Loja */}
+      {promoterModalTarget && (
+        <div className="fixed inset-0 bg-black/50 z-50 flex items-center justify-center p-4">
+          <form
+            onSubmit={handleSavePromoter}
+            className="bg-white rounded-2xl max-w-md w-full p-5 space-y-4 shadow-xl"
+          >
+            <div className="flex items-center justify-between border-b pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">Novo Promotor — QR Code Exclusivo</h3>
+                <p className="text-[11px] text-slate-500">
+                  {promoterModalTarget.merchant.name} · {promoterModalTarget.store.name}
+                </p>
+              </div>
+              <button type="button" onClick={() => setPromoterModalTarget(null)}>
+                <X className="h-4 w-4 text-slate-500" />
+              </button>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1">
+                <Label className="text-xs">Nome Completo do Promotor</Label>
+                <Input
+                  value={pName}
+                  onChange={(e) => setPName(e.target.value)}
+                  placeholder="Ex: Maria Aparecida Silva"
+                  className="h-9 text-xs"
+                  required
+                />
+              </div>
+              <div className="space-y-1">
+                <Label className="text-xs">CPF do Promotor (para comissionamento)</Label>
+                <Input
+                  value={pCpf}
+                  onChange={(e) => setPCpf(maskCpfInput(e.target.value))}
+                  placeholder="000.000.000-00"
+                  className="h-9 text-xs font-mono"
+                  required
+                />
+              </div>
+              <p className="text-[11px] text-slate-500 bg-slate-50 border border-slate-200 rounded-lg p-2.5">
+                Um código e QR Code exclusivo será gerado automaticamente vinculando este promotor a esta loja para cálculo de comissão.
+              </p>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <Button type="button" variant="outline" size="sm" onClick={() => setPromoterModalTarget(null)}>
+                Cancelar
+              </Button>
+              <Button
+                type="submit"
+                size="sm"
+                disabled={savingPromoter}
+                className="bg-[#00B5B8] hover:bg-[#009b9e] text-white font-semibold"
+              >
+                {savingPromoter ? <Loader2 className="h-4 w-4 animate-spin" /> : 'Cadastrar e Gerar QR'}
+              </Button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Modal: Visualizar / Baixar / Imprimir QR Code Individual do Promotor */}
       {qrPreview && (
         <div className="fixed inset-0 bg-black/60 z-50 flex items-center justify-center p-4">
           <div className="bg-white rounded-2xl max-w-sm w-full p-6 text-center space-y-4 shadow-2xl">
             <div className="flex items-center justify-between">
               <Badge className="bg-[#044A52] text-[#D4ED00] text-[10px] font-bold border-0">
-                PLACA DE CAIXA
+                QR INDIVIDUAL DO PROMOTOR
               </Badge>
               <button type="button" onClick={() => setQrPreview(null)}>
                 <X className="h-4 w-4 text-slate-500" />
               </button>
             </div>
 
-            <div className="space-y-1">
+            <div className="space-y-0.5">
               <h3 className="text-base font-bold text-[#044A52]">{qrPreview.merchant.name}</h3>
               <p className="text-xs text-slate-500">{qrPreview.store.name}</p>
+              <p className="text-xs font-bold text-[#007D82] pt-1">
+                Promotor: {qrPreview.promoter.full_name}
+              </p>
+              <p className="text-[11px] text-slate-400 font-mono">
+                CPF: {formatCpfMasked(qrPreview.promoter.cpf)}
+              </p>
             </div>
 
             <div className="p-4 rounded-2xl border-2 border-[#00B5B8] bg-white inline-block">
               <QRCodeSVG
                 id="afinz-printable-qr-svg"
                 value={`https://wa.me/${qrPreview.store.whatsapp_number || '5511999990001'}?text=${encodeURIComponent(
-                  qrPreview.store.whatsapp_prefill_text
+                  qrPreview.promoter.whatsapp_prefill_text
                 )}`}
                 size={210}
                 level="M"
@@ -614,14 +855,14 @@ export function CardMerchantsManager({ onChanged }: CardMerchantsManagerProps) {
               Aponte a câmera do celular e garanta:<br />
               <strong className="text-[#044A52]">{qrPreview.merchant.discount_rule}</strong>
             </p>
-            <p className="text-[11px] font-mono text-slate-400">Código: {qrPreview.store.qr_code_slug}</p>
+            <p className="text-[11px] font-mono text-slate-400">Código Único: {qrPreview.promoter.qr_code_slug}</p>
 
             <div className="flex gap-2 pt-2">
               <Button
                 variant="outline"
                 size="sm"
                 className="flex-1 gap-1.5 text-xs"
-                onClick={() => handleDownloadQrSvg(qrPreview.store.qr_code_slug)}
+                onClick={() => handleDownloadQrSvg(qrPreview.promoter.qr_code_slug)}
               >
                 <Download className="h-3.5 w-3.5" />
                 Baixar SVG
