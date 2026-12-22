@@ -489,7 +489,7 @@ async function persistProductionMessages(
     content: e.text,
     direction: e.sender === "user" ? "inbound" : "outbound",
     sender_type: e.sender === "user" ? "user" : "ai",
-    sender_name: e.sender === "user" ? "Cliente" : "Assistente Cartão",
+    sender_name: e.sender === "user" ? "Cliente" : "Bia",
     message_type: "text",
     status: "sent",
     created_at: new Date(baseMs + idx * 500).toISOString(),

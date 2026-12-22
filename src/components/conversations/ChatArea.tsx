@@ -253,7 +253,14 @@ export function ChatArea({
   compactAttachmentsButton,
   onMessageSent
 }: ChatAreaProps) {
-  const { openSlideOver, takeOverConversation, returnToAI, transferConversation, sendMessage, currentUser, closeConversation, maskingEnabled } = useApp();
+  const { openSlideOver, takeOverConversation, returnToAI, transferConversation, sendMessage, currentUser, currentTenant, closeConversation, maskingEnabled } = useApp();
+  const isRetailCardTenant = Boolean(
+    (currentTenant as any)?.planDetails?.product_profile === 'retail_card' ||
+    (currentTenant as any)?.plan_details?.product_profile === 'retail_card' ||
+    currentTenant?.slug === 'afinz-cartao'
+  );
+  const aiDisplayName = isRetailCardTenant ? 'Bia' : 'Sofia';
+  const aiBubbleLabel = isRetailCardTenant ? 'Bia (IA)' : 'Intelligence AI';
 
   const shouldHideMessageCount = hideMessageCount ?? !!customActions;
   const shouldHideViewModeToggle = hideViewModeToggle ?? !!customActions;
@@ -465,7 +472,7 @@ export function ChatArea({
               {conversation.status === 'ai_active' && (
                 <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-blue-50 text-blue-700 border border-blue-200/80 dark:bg-blue-950/40 dark:text-blue-300 dark:border-blue-900">
                   <span className="w-1.5 h-1.5 rounded-full bg-blue-500 animate-pulse" />
-                  Sofia (IA)
+                  {aiDisplayName} (IA)
                 </span>
               )}
               {conversation.status === 'human_active' && (
@@ -728,7 +735,7 @@ export function ChatArea({
                             message.sender === 'ai' ? "text-white/85" : "text-emerald-800/80 dark:text-emerald-200/80"
                           )}>
                             {message.sender === 'ai'
-                              ? 'Intelligence AI'
+                              ? aiBubbleLabel
                               : `${(message.senderName || 'Operador').replace(/\s*\((operador|operator)\)/gi, '').trim()}`}
                           </div>
                         )}
@@ -869,7 +876,7 @@ export function ChatArea({
             ) : (!alwaysAllowInput && conversation.status === 'ai_active') ? (
               <div className="flex items-center justify-center p-2.5 bg-muted/30 rounded-md border border-dashed border-border text-sm text-muted-foreground">
                 <Bot className="h-4 w-4 mr-2 text-emerald-600" />
-                A Sofia (IA) está ativa nesta conversa. Assuma o atendimento para interagir.
+                A {aiDisplayName} (IA) está ativa nesta conversa. Assuma o atendimento para interagir.
               </div>
             ) : (
               <div className="flex items-center gap-2">
