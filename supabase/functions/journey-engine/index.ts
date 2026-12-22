@@ -482,8 +482,8 @@ async function persistProductionMessages(
   entries: Array<{ sender: "user" | "bot"; text: string }>
 ) {
   if (!conversationId || entries.length === 0) return;
-  const nowIso = new Date().toISOString();
-  const rows = entries.map((e) => ({
+  const baseMs = Date.now();
+  const rows = entries.map((e, idx) => ({
     tenant_id: tenantId,
     conversation_id: conversationId,
     content: e.text,
@@ -492,9 +492,10 @@ async function persistProductionMessages(
     sender_name: e.sender === "user" ? "Cliente" : "Assistente Cartão",
     message_type: "text",
     status: "sent",
-    created_at: nowIso,
+    created_at: new Date(baseMs + idx * 500).toISOString(),
   }));
 
+  const lastIso = rows[rows.length - 1].created_at;
   const { error } = await supabase.from("messages").insert(rows);
   if (error) {
     console.error("Failed to persist production messages:", error.message);
@@ -503,10 +504,10 @@ async function persistProductionMessages(
     await supabase
       .from("conversations")
       .update({
-        last_message_at: nowIso,
+        last_message_at: lastIso,
         last_message_direction: last.sender === "user" ? "inbound" : "outbound",
         last_message_sender_type: last.sender === "user" ? "user" : "ai",
-        updated_at: nowIso,
+        updated_at: lastIso,
       })
       .eq("id", conversationId);
   }
