@@ -132,8 +132,10 @@ function interpolateTemplate(
     "lead.first_name": firstName,
     "lead.cpf_masked": formatCPF(leadCtx.cpf || ""),
     "lead.product_label": productLabel,
+    "lead.protocol": leadCtx.protocol_number || "",
     "lgpd.version": def.lgpd_version || "LGPD-V1",
     "lgpd.text": def.lgpd_text || "",
+    "lgpd.accepted_at": leadCtx.lgpd_accepted_at_fmt || "",
     "decision.limit_fmt": limitFmt,
   };
 
@@ -573,7 +575,7 @@ serve(async (req) => {
       let tenantId = requestedTenant;
       let { data: merchants } = await supabase
         .from("card_merchants")
-        .select("id, tenant_id, name, code, cnpj, is_default, partnership_tier, has_extra_benefit, extra_benefit_text, discount_rule")
+        .select("id, tenant_id, name, code, cnpj, is_default, default_journey_id, partnership_tier, has_extra_benefit, extra_benefit_text, discount_rule")
         .eq("tenant_id", tenantId)
         .eq("is_active", true)
         .order("is_default", { ascending: false })
@@ -583,7 +585,7 @@ serve(async (req) => {
         tenantId = DAVOS_DEMO_TENANT_ID;
         const fallback = await supabase
           .from("card_merchants")
-          .select("id, tenant_id, name, code, cnpj, is_default, partnership_tier, has_extra_benefit, extra_benefit_text, discount_rule")
+          .select("id, tenant_id, name, code, cnpj, is_default, default_journey_id, partnership_tier, has_extra_benefit, extra_benefit_text, discount_rule")
           .eq("tenant_id", tenantId)
           .eq("is_active", true)
           .order("is_default", { ascending: false })
@@ -704,6 +706,8 @@ serve(async (req) => {
 
       if (requestedJourneyKey) {
         defQuery = defQuery.eq("journey_key", requestedJourneyKey);
+      } else if (merchant.default_journey_id) {
+        defQuery = defQuery.eq("id", merchant.default_journey_id);
       }
 
       const { data: def, error: defErr } = await defQuery
@@ -1112,21 +1116,39 @@ serve(async (req) => {
             .eq("id", session.conversation_id);
         }
 
-        if (currentStep.pre_approved_next && contextData.mock_decision === "pre_approved") {
+        if ((currentStep as any).denied_next && contextData.mock_decision === "denied") {
+          leadPatch.decision_status = "denied";
+          contextData.decision_status = "denied";
+          nextStepId = (currentStep as any).denied_next;
+        } else if (currentStep.pre_approved_next && contextData.mock_decision === "pre_approved") {
           contextData.approved_limit = Number(contextData.mock_limit || 1850);
           nextStepId = currentStep.pre_approved_next;
         } else {
+          if (currentStep.next === "eligibility_pre_approved") {
+            contextData.approved_limit = Number(contextData.mock_limit || 1850);
+          }
           nextStepId = currentStep.next || null;
         }
       }
 
       // ─── STEP TYPE: BUTTONS or LGPD_CONSENT ───
       else if (currentStep.type === "buttons" || currentStep.type === "lgpd_consent") {
-        const matchedBtn = (currentStep.buttons || []).find(
-          (b) =>
-            (buttonId && b.id === buttonId) ||
-            (rawText && b.title.toLowerCase() === rawText.toLowerCase())
-        );
+        const normalizedRaw = rawText.toLowerCase().normalize("NFD").replace(/[\u0300-\u036f]/g, "");
+        const matchedBtn = (currentStep.buttons || []).find((b) => {
+          if (buttonId && b.id === buttonId) return true;
+          if (!rawText) return false;
+          if (b.title.toLowerCase() === rawText.toLowerCase()) return true;
+          if (currentStep.type === "lgpd_consent" && b.id === "lgpd_accept" && ["aceito", "sim", "confirmo", "autorizo"].includes(normalizedRaw)) {
+            return true;
+          }
+          if (currentStep.type === "lgpd_consent" && b.id === "lgpd_decline" && ["nao", "cancelar", "recuso"].includes(normalizedRaw)) {
+            return true;
+          }
+          if (b.id === "resume_desconto" && normalizedRaw.includes("desconto")) {
+            return true;
+          }
+          return false;
+        });
 
         const userLabel = matchedBtn ? matchedBtn.title : rawText || buttonId || "(resposta)";
         transcript.push({
@@ -1186,18 +1208,30 @@ serve(async (req) => {
           leadPatch[saveKey] = matchedBtn.value;
         }
 
-        // RN-02: LGPD Opt-in Audit Stamp
+        // RN-02: LGPD Opt-in Audit Stamp + Protocol Generation
         if (currentStep.type === "lgpd_consent") {
           if (matchedBtn.id === "lgpd_accept") {
             const hash = await sha256Hex(`${def.lgpd_version}|${def.lgpd_text}`);
+            const brtDate = new Date(nowIso).toLocaleString("pt-BR", {
+              timeZone: "America/Sao_Paulo",
+              day: "2-digit",
+              month: "2-digit",
+              year: "numeric",
+              hour: "2-digit",
+              minute: "2-digit",
+            });
+            const protoCode = `AFZ-${nowIso.slice(0, 10).replace(/-/g, "")}-${Math.floor(1000 + Math.random() * 9000)}`;
             contextData.lgpd_accepted = true;
             contextData.lgpd_accepted_at = nowIso;
+            contextData.lgpd_accepted_at_fmt = brtDate;
             contextData.lgpd_version = def.lgpd_version;
             contextData.lgpd_text_hash = hash;
+            contextData.protocol_number = protoCode;
             leadPatch.lgpd_accepted = true;
             leadPatch.lgpd_accepted_at = nowIso;
             leadPatch.lgpd_version = def.lgpd_version;
             leadPatch.lgpd_text_hash = hash;
+            leadPatch.protocol_number = protoCode;
           } else {
             contextData.lgpd_accepted = false;
             leadPatch.lgpd_accepted = false;
@@ -1265,8 +1299,39 @@ serve(async (req) => {
           });
           newPersistedEntries.push({ sender: "bot", text: rendered });
           outboundActions.push({ type: "text", text: rendered });
-          newSessionStatus =
-            targetStep.id === "closing_lgpd_declined" ? "declined_lgpd" : "completed";
+
+          if ((targetStep as any).handoff_on_enter) {
+            newSessionStatus = "handoff";
+            leadPatch.handoff_requested = true;
+            leadPatch.decision_status = "handoff";
+            if (session.conversation_id) {
+              await createProductionHandoff(
+                supabase,
+                session.tenant_id,
+                session.conversation_id,
+                `Formalização 11b com Consultor Afinz (${merchant?.name || "Mercado"} · Protocolo ${contextData.protocol_number || "N/A"}).`,
+                {
+                  source: "journey_engine_11b",
+                  mode: session.mode,
+                  merchant_name: merchant?.name,
+                  protocol_number: contextData.protocol_number || null,
+                  cpf: contextData.cpf || null,
+                  full_name: contextData.full_name || null,
+                  approved_limit: contextData.approved_limit || contextData.mock_limit || null,
+                }
+              );
+            }
+          } else {
+            newSessionStatus =
+              targetStep.id === "closing_lgpd_declined" ? "declined_lgpd" : "completed";
+            if ((targetStep as any).complete_status) {
+              const limitVal = Number(contextData.approved_limit || contextData.mock_limit || 1850);
+              contextData.decision_status = (targetStep as any).complete_status;
+              contextData.approved_limit = limitVal;
+              leadPatch.decision_status = (targetStep as any).complete_status;
+              leadPatch.approved_limit = limitVal;
+            }
+          }
           leadPatch.last_step_reached = targetStep.id;
           activePrompt = null;
           break;

@@ -33,6 +33,7 @@ interface MerchantItem {
   tenant_id: string;
   name: string;
   code: string;
+  default_journey_id?: string | null;
   partnership_tier: string;
   has_extra_benefit: boolean;
   extra_benefit_text: string | null;
@@ -237,7 +238,8 @@ export default function CardJourneyPrototype() {
         });
         if (error) throw error;
         if (!mounted) return;
-        setMerchants(data?.merchants || []);
+        const loadedMerchants: MerchantItem[] = data?.merchants || [];
+        setMerchants(loadedMerchants);
         const loadedStores: StoreItem[] = data?.stores || [];
         const loadedPromoters: PromoterItem[] = data?.promoters || [];
         setStores(loadedStores);
@@ -248,9 +250,20 @@ export default function CardJourneyPrototype() {
           ? [data.journey]
           : [];
         setJourneys(jList);
-        setJourneyMeta(jList[0] || null);
-        if (jList.length > 0) {
-          setSelectedJourneyKey(jList[0].journey_key);
+
+        const defaultMerchant = loadedMerchants[0] || null;
+        const boundJourney =
+          (defaultMerchant?.default_journey_id &&
+            jList.find((j) => j.id === defaultMerchant.default_journey_id)) ||
+          jList[0] ||
+          null;
+
+        setJourneyMeta(boundJourney);
+        if (boundJourney) {
+          setSelectedJourneyKey(boundJourney.journey_key);
+          if (boundJourney.journey_key === 'retail_card_journey_hirota_organic') {
+            setMockDecision('pre_approved');
+          }
         }
         if (loadedStores.length > 0) {
           setSelectedStoreSlug(loadedStores[0].qr_code_slug);
@@ -516,6 +529,18 @@ export default function CardJourneyPrototype() {
                   const st = stores.find((s) => s.qr_code_slug === newSlug);
                   const firstPr = st ? promoters.find((p) => p.store_id === st.id) : null;
                   setSelectedPromoterSlug(firstPr?.qr_code_slug || '');
+                  const merch = st ? merchants.find((m) => m.id === st.merchant_id) : null;
+                  const boundJ =
+                    merch?.default_journey_id
+                      ? journeys.find((j) => j.id === merch.default_journey_id)
+                      : null;
+                  if (boundJ) {
+                    setSelectedJourneyKey(boundJ.journey_key);
+                    setJourneyMeta(boundJ);
+                    if (boundJ.journey_key === 'retail_card_journey_hirota_organic') {
+                      setMockDecision('pre_approved');
+                    }
+                  }
                   resetSimulation();
                 }}
                 className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
