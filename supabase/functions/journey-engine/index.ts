@@ -133,6 +133,8 @@ function interpolateTemplate(
     "lead.cpf_masked": formatCPF(leadCtx.cpf || ""),
     "lead.product_label": productLabel,
     "lead.protocol": leadCtx.protocol_number || "",
+    "lead.temp_password": leadCtx.temp_password || "",
+    "lead.due_day": leadCtx.due_day || "",
     "lgpd.version": def.lgpd_version || "LGPD-V1",
     "lgpd.text": def.lgpd_text || "",
     "lgpd.accepted_at": leadCtx.lgpd_accepted_at_fmt || "",
@@ -1057,13 +1059,22 @@ serve(async (req) => {
 
         const errors: Record<string, string> = {};
         for (const field of currentStep.fields || []) {
-          const val = String(resolvedFormPayload[field.key] || "").trim();
+          const val = String(resolvedFormPayload[field.key] ?? "").trim();
           for (const validator of field.validators || []) {
             if (validator === "full_name" && !isValidFullName(val)) {
               errors[field.key] = "Informe seu nome e sobrenome completos.";
             }
             if (validator === "cpf" && !isValidCPF(val)) {
               errors[field.key] = "Informe um CPF válido com 11 dígitos.";
+            }
+            if (validator === "required" && !val) {
+              errors[field.key] = `Campo obrigatório: ${field.label}.`;
+            }
+            if (validator === "email" && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(val)) {
+              errors[field.key] = "Informe um e-mail válido.";
+            }
+            if (validator === "required_checked" && val !== "true") {
+              errors[field.key] = "É necessário aceitar este termo para prosseguir.";
             }
           }
         }
@@ -1092,14 +1103,63 @@ serve(async (req) => {
           });
         }
 
-        const cleanName = String(resolvedFormPayload.full_name || "").trim().replace(/\s+/g, " ");
-        const cleanCpf = String(resolvedFormPayload.cpf || "").replace(/\D/g, "");
-        contextData.full_name = cleanName;
-        contextData.cpf = cleanCpf;
-        leadPatch.full_name = cleanName;
-        leadPatch.cpf = cleanCpf;
+        const isIdentityForm = (currentStep.fields || []).some((f) => f.key === "full_name" || f.key === "cpf");
+        let userSummary = "";
 
-        const userSummary = `📋 Cadastro enviado:\n• Nome: ${cleanName}\n• CPF: ${maskCPF(cleanCpf)}`;
+        if (isIdentityForm) {
+          const cleanName = String(resolvedFormPayload.full_name || "").trim().replace(/\s+/g, " ");
+          const cleanCpf = String(resolvedFormPayload.cpf || "").replace(/\D/g, "");
+          contextData.full_name = cleanName;
+          contextData.cpf = cleanCpf;
+          leadPatch.full_name = cleanName;
+          leadPatch.cpf = cleanCpf;
+          userSummary = `📋 Cadastro enviado:\n• Nome: ${cleanName}\n• CPF: ${maskCPF(cleanCpf)}`;
+
+          if (session.conversation_id) {
+            await supabase
+              .from("conversations")
+              .update({ user_name: cleanName, updated_at: nowIso })
+              .eq("id", session.conversation_id);
+          }
+        } else {
+          // Complementary registration & consents form (e.g., Journey 2 Step 6)
+          const summaryLines: string[] = ["📋 Complementação cadastral enviada:"];
+          if (resolvedFormPayload.address) {
+            const addr = String(resolvedFormPayload.address).trim();
+            contextData.address = addr;
+            leadPatch.address = addr;
+            summaryLines.push(`• Endereço: ${addr}`);
+          }
+          if (resolvedFormPayload.email) {
+            const em = String(resolvedFormPayload.email).trim().toLowerCase();
+            contextData.email = em;
+            leadPatch.email = em;
+            summaryLines.push(`• E-mail: ${em}`);
+          }
+          if (resolvedFormPayload.due_day) {
+            const dd = String(resolvedFormPayload.due_day).trim();
+            contextData.due_day = dd;
+            leadPatch.due_day = dd;
+            summaryLines.push(`• Vencimento: ${dd}`);
+          }
+          if (resolvedFormPayload.lgpd_accepted === "true") {
+            const hash = await sha256Hex(`${def.lgpd_version}|${def.lgpd_text}`);
+            contextData.lgpd_accepted = true;
+            contextData.lgpd_accepted_at = nowIso;
+            contextData.lgpd_version = def.lgpd_version;
+            leadPatch.lgpd_accepted = true;
+            leadPatch.lgpd_accepted_at = nowIso;
+            leadPatch.lgpd_version = def.lgpd_version;
+            leadPatch.lgpd_text_hash = hash;
+            summaryLines.push("• Aceites: LGPD, Anuidade e Contrato ✔️");
+          }
+          const insAccepted = resolvedFormPayload.insurance_accepted === "true";
+          contextData.insurance_accepted = insAccepted;
+          leadPatch.insurance_accepted = insAccepted;
+          summaryLines.push(`• Seguro Prestamista: ${insAccepted ? "Sim (incluso)" : "Não (opcional)"}`);
+          userSummary = summaryLines.join("\n");
+        }
+
         transcript.push({
           id: crypto.randomUUID(),
           sender: "user",
@@ -1109,22 +1169,18 @@ serve(async (req) => {
         });
         newPersistedEntries.push({ sender: "user", text: userSummary });
 
-        if (session.conversation_id) {
-          await supabase
-            .from("conversations")
-            .update({ user_name: cleanName, updated_at: nowIso })
-            .eq("id", session.conversation_id);
-        }
-
         if ((currentStep as any).denied_next && contextData.mock_decision === "denied") {
           leadPatch.decision_status = "denied";
           contextData.decision_status = "denied";
           nextStepId = (currentStep as any).denied_next;
+        } else if ((currentStep as any).unknown_next && contextData.mock_decision === "approved") {
+          contextData.approved_limit = Number(contextData.mock_limit || 1850);
+          nextStepId = (currentStep as any).unknown_next;
         } else if (currentStep.pre_approved_next && contextData.mock_decision === "pre_approved") {
           contextData.approved_limit = Number(contextData.mock_limit || 1850);
           nextStepId = currentStep.pre_approved_next;
         } else {
-          if (currentStep.next === "eligibility_pre_approved") {
+          if (currentStep.next === "eligibility_pre_approved" || currentStep.next === "journey_a_pre_approved_5") {
             contextData.approved_limit = Number(contextData.mock_limit || 1850);
           }
           nextStepId = currentStep.next || null;
@@ -1249,10 +1305,15 @@ serve(async (req) => {
       let activePrompt: any = null;
 
       while (targetStep) {
+        if ((targetStep as any).issue_temp_password && !contextData.temp_password) {
+          contextData.temp_password = `AFZ#${Math.floor(1000 + Math.random() * 9000)}`;
+          leadPatch.temp_password_issued = true;
+        }
+
         const rendered = interpolateTemplate(targetStep.text, merchant, contextData, def);
 
         if (targetStep.type === "api_call") {
-          if (!contextData.lgpd_accepted || !contextData.lgpd_accepted_at) {
+          if (!(targetStep as any).skip_lgpd_gate && (!contextData.lgpd_accepted || !contextData.lgpd_accepted_at)) {
             return jsonResponse(
               { ok: false, error: "RN-02: Consulta bloqueada sem opt-in LGPD aceito." },
               403
@@ -1325,11 +1386,14 @@ serve(async (req) => {
             newSessionStatus =
               targetStep.id === "closing_lgpd_declined" ? "declined_lgpd" : "completed";
             if ((targetStep as any).complete_status) {
-              const limitVal = Number(contextData.approved_limit || contextData.mock_limit || 1850);
-              contextData.decision_status = (targetStep as any).complete_status;
-              contextData.approved_limit = limitVal;
-              leadPatch.decision_status = (targetStep as any).complete_status;
-              leadPatch.approved_limit = limitVal;
+              const stVal = (targetStep as any).complete_status;
+              contextData.decision_status = stVal;
+              leadPatch.decision_status = stVal;
+              if (stVal === "approved" || stVal === "pre_approved") {
+                const limitVal = Number(contextData.approved_limit || contextData.mock_limit || 1850);
+                contextData.approved_limit = limitVal;
+                leadPatch.approved_limit = limitVal;
+              }
             }
           }
           leadPatch.last_step_reached = targetStep.id;

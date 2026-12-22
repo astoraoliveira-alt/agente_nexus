@@ -77,6 +77,9 @@ interface PromptField {
   key: string;
   label: string;
   placeholder?: string;
+  input_type?: 'text' | 'email' | 'select' | 'checkbox';
+  options?: string[];
+  optional?: boolean;
 }
 
 interface ActivePrompt {
@@ -583,7 +586,17 @@ export default function CardJourneyPrototype() {
                       mockDecision === dec && dec === 'denied' && 'bg-slate-700 hover:bg-slate-800'
                     )}
                   >
-                    {dec === 'approved' ? 'Aprovado' : dec === 'pre_approved' ? 'Pré-Aprovado' : 'Recusado'}
+                    {dec === 'approved'
+                      ? selectedJourneyKey === 'retail_card_journey_2_fast'
+                        ? 'Não Conhecido (C)'
+                        : 'Aprovado'
+                      : dec === 'pre_approved'
+                      ? selectedJourneyKey === 'retail_card_journey_2_fast'
+                        ? 'Pré-Aprovado (A)'
+                        : 'Pré-Aprovado'
+                      : selectedJourneyKey === 'retail_card_journey_2_fast'
+                      ? 'Recusado (B)'
+                      : 'Recusado'}
                   </Button>
                 ))}
               </div>
@@ -906,18 +919,20 @@ export default function CardJourneyPrototype() {
                 </Button>
               </form>
 
-              {/* WhatsApp Flow Native-Style Bottom Sheet Modal (Nome + CPF) */}
+              {/* WhatsApp Flow Native-Style Bottom Sheet Modal (Identificação ou Complementação) */}
               {formOpen && activePrompt?.type === 'form' && (
                 <div className="absolute inset-0 bg-black/50 flex items-end z-20">
                   <form
                     onSubmit={handleSubmitForm}
-                    className="w-full bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-3 shadow-2xl animate-in slide-in-from-bottom duration-200"
+                    className="w-full max-h-[85%] overflow-y-auto bg-white dark:bg-slate-900 rounded-t-2xl p-4 space-y-3 shadow-2xl animate-in slide-in-from-bottom duration-200"
                   >
-                    <div className="flex items-center justify-between pb-2 border-b border-border">
+                    <div className="flex items-center justify-between pb-2 border-b border-border sticky top-0 bg-white dark:bg-slate-900 z-10">
                       <div>
-                        <p className="text-sm font-bold text-foreground">Cadastro Rápido</p>
+                        <p className="text-sm font-bold text-foreground">
+                          {activePrompt.cta_label || 'Cadastro Rápido'}
+                        </p>
                         <p className="text-[11px] text-muted-foreground">
-                          Preencha seu nome completo e CPF em um único passo
+                          Preencha os campos abaixo para continuar pelo WhatsApp
                         </p>
                       </div>
                       <button
@@ -929,27 +944,89 @@ export default function CardJourneyPrototype() {
                       </button>
                     </div>
 
-                    {activePrompt.fields.map((field) => (
-                      <div key={field.key} className="space-y-1">
-                        <Label className="text-xs font-semibold">{field.label}</Label>
-                        <Input
-                          value={formValues[field.key] || ''}
-                          onChange={(e) =>
-                            setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))
-                          }
-                          placeholder={field.placeholder}
-                          className={cn(
-                            'h-9 text-xs',
-                            formErrors[field.key] && 'border-rose-500 focus-visible:ring-rose-500'
+                    {activePrompt.fields.map((field) => {
+                      if (field.input_type === 'checkbox') {
+                        const checked = formValues[field.key] === 'true';
+                        return (
+                          <div key={field.key} className="space-y-1">
+                            <label className="flex items-start gap-2.5 p-2 rounded-lg border border-slate-200 bg-slate-50/70 cursor-pointer">
+                              <input
+                                type="checkbox"
+                                checked={checked}
+                                onChange={(e) =>
+                                  setFormValues((prev) => ({
+                                    ...prev,
+                                    [field.key]: e.target.checked ? 'true' : 'false',
+                                  }))
+                                }
+                                className="mt-0.5 h-4 w-4 accent-[#008069] shrink-0"
+                              />
+                              <span className="text-xs text-slate-800 leading-snug">
+                                {field.label}
+                              </span>
+                            </label>
+                            {formErrors[field.key] && (
+                              <p className="text-[11px] text-rose-600 font-medium">
+                                {formErrors[field.key]}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      if (field.input_type === 'select' && Array.isArray(field.options)) {
+                        return (
+                          <div key={field.key} className="space-y-1">
+                            <Label className="text-xs font-semibold">{field.label}</Label>
+                            <select
+                              value={formValues[field.key] || ''}
+                              onChange={(e) =>
+                                setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                              }
+                              className={cn(
+                                'w-full h-9 rounded-md border border-input bg-background px-3 text-xs',
+                                formErrors[field.key] && 'border-rose-500'
+                              )}
+                            >
+                              <option value="">Selecione...</option>
+                              {field.options.map((opt) => (
+                                <option key={opt} value={opt}>
+                                  {opt}
+                                </option>
+                              ))}
+                            </select>
+                            {formErrors[field.key] && (
+                              <p className="text-[11px] text-rose-600 font-medium">
+                                {formErrors[field.key]}
+                              </p>
+                            )}
+                          </div>
+                        );
+                      }
+
+                      return (
+                        <div key={field.key} className="space-y-1">
+                          <Label className="text-xs font-semibold">{field.label}</Label>
+                          <Input
+                            type={field.input_type === 'email' ? 'email' : 'text'}
+                            value={formValues[field.key] || ''}
+                            onChange={(e) =>
+                              setFormValues((prev) => ({ ...prev, [field.key]: e.target.value }))
+                            }
+                            placeholder={field.placeholder}
+                            className={cn(
+                              'h-9 text-xs',
+                              formErrors[field.key] && 'border-rose-500 focus-visible:ring-rose-500'
+                            )}
+                          />
+                          {formErrors[field.key] && (
+                            <p className="text-[11px] text-rose-600 font-medium">
+                              {formErrors[field.key]}
+                            </p>
                           )}
-                        />
-                        {formErrors[field.key] && (
-                          <p className="text-[11px] text-rose-600 font-medium">
-                            {formErrors[field.key]}
-                          </p>
-                        )}
-                      </div>
-                    ))}
+                        </div>
+                      );
+                    })}
 
                     <Button
                       type="submit"
@@ -959,7 +1036,7 @@ export default function CardJourneyPrototype() {
                       {busy ? (
                         <Loader2 className="h-4 w-4 animate-spin" />
                       ) : (
-                        'Enviar cadastro'
+                        'Confirmar e enviar'
                       )}
                     </Button>
                   </form>
