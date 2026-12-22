@@ -498,18 +498,30 @@ export default function CardJourneyPrototype() {
 
         {/* Collapsible Demo Controls (Recolhido por padrão — Spec Seção 6) */}
         {showDemoControls && (
-          <div className="bg-slate-50 dark:bg-slate-900/60 border border-border rounded-xl p-4 grid grid-cols-1 md:grid-cols-4 gap-4">
-            <div className="space-y-1.5">
+          <div className="bg-slate-50 dark:bg-slate-900/60 border border-border rounded-xl p-4 grid grid-cols-1 md:grid-cols-12 gap-4">
+            <div className="md:col-span-4 space-y-1.5">
               <Label className="text-xs font-semibold">Jornada para Simular</Label>
               <select
                 value={selectedJourneyKey}
                 onChange={(e) => {
                   const key = e.target.value;
                   setSelectedJourneyKey(key);
-                  setJourneyMeta(journeys.find((j) => j.journey_key === key) || null);
+                  const foundJourney = journeys.find((j) => j.journey_key === key) || null;
+                  setJourneyMeta(foundJourney);
+                  if (foundJourney) {
+                    const boundMerchant = merchants.find((m) => m.default_journey_id === foundJourney.id);
+                    const boundStore = boundMerchant
+                      ? stores.find((s) => s.merchant_id === boundMerchant.id)
+                      : null;
+                    if (boundStore) {
+                      setSelectedStoreSlug(boundStore.qr_code_slug);
+                      const firstPr = promoters.find((p) => p.store_id === boundStore.id);
+                      setSelectedPromoterSlug(firstPr?.qr_code_slug || '');
+                    }
+                  }
                   resetSimulation();
                 }}
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
+                className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs font-medium"
               >
                 {journeys.map((j) => (
                   <option key={j.id} value={j.journey_key}>
@@ -518,55 +530,11 @@ export default function CardJourneyPrototype() {
                 ))}
               </select>
               <p className="text-[11px] text-muted-foreground">
-                Alterne entre Jornada 1, Jornada 2 e outros formatos configurados.
+                Alterne entre Jornada 1 — Hirota e Jornada 2 — Bem Barato.
               </p>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Supermercado / Loja (Perfil de Parceria)</Label>
-              <select
-                value={selectedStoreSlug}
-                onChange={(e) => {
-                  const newSlug = e.target.value;
-                  setSelectedStoreSlug(newSlug);
-                  const st = stores.find((s) => s.qr_code_slug === newSlug);
-                  const firstPr = st ? promoters.find((p) => p.store_id === st.id) : null;
-                  setSelectedPromoterSlug(firstPr?.qr_code_slug || '');
-                  const merch = st ? merchants.find((m) => m.id === st.merchant_id) : null;
-                  const boundJ =
-                    merch?.default_journey_id
-                      ? journeys.find((j) => j.id === merch.default_journey_id)
-                      : null;
-                  if (boundJ) {
-                    setSelectedJourneyKey(boundJ.journey_key);
-                    setJourneyMeta(boundJ);
-                    if (boundJ.journey_key === 'retail_card_journey_hirota_organic') {
-                      setMockDecision('pre_approved');
-                    }
-                  }
-                  resetSimulation();
-                }}
-                className="w-full h-9 rounded-md border border-input bg-background px-3 text-xs"
-              >
-                {stores.map((st) => {
-                  const m = merchants.find((item) => item.id === st.merchant_id);
-                  return (
-                    <option key={st.id} value={st.qr_code_slug}>
-                      {m?.name} ({m?.has_extra_benefit ? 'Com Benefício Extra' : 'Sem Benefício Extra'}) — {st.name}
-                    </option>
-                  );
-                })}
-              </select>
-              {selectedMerchant && (
-                <p className="text-[11px] text-muted-foreground">
-                  {selectedMerchant.has_extra_benefit
-                    ? '✅ Benefício extra ativo na conversa'
-                    : 'ℹ️ Sem benefício extra (conversa omite menção)'}
-                </p>
-              )}
-            </div>
-
-            <div className="space-y-1.5">
+            <div className="md:col-span-5 space-y-1.5">
               <Label className="text-xs font-semibold">Perfil / Resultado da Análise</Label>
               <div className="flex gap-1.5">
                 {(['approved', 'pre_approved', 'denied'] as const).map((dec) => (
@@ -580,35 +548,31 @@ export default function CardJourneyPrototype() {
                       resetSimulation();
                     }}
                     className={cn(
-                      'flex-1 text-[11px] h-9 px-2',
-                      mockDecision === dec && dec === 'approved' && 'bg-emerald-600 hover:bg-emerald-700',
+                      'flex-1 text-xs h-9 px-2.5 whitespace-nowrap',
+                      mockDecision === dec && dec === 'approved' && 'bg-emerald-600 hover:bg-emerald-700 text-white',
                       mockDecision === dec && dec === 'pre_approved' && 'bg-[#00B5B8] hover:bg-[#009b9e] text-white',
-                      mockDecision === dec && dec === 'denied' && 'bg-slate-700 hover:bg-slate-800'
+                      mockDecision === dec && dec === 'denied' && 'bg-slate-700 hover:bg-slate-800 text-white'
                     )}
                   >
                     {dec === 'approved'
-                      ? selectedJourneyKey === 'retail_card_journey_2_fast'
-                        ? 'Não Conhecido (C)'
-                        : 'Aprovado'
+                      ? 'Não Conhecido'
                       : dec === 'pre_approved'
-                      ? selectedJourneyKey === 'retail_card_journey_2_fast'
-                        ? 'Pré-Aprovado (A)'
-                        : 'Pré-Aprovado'
-                      : selectedJourneyKey === 'retail_card_journey_2_fast'
-                      ? 'Recusado (B)'
+                      ? 'Pré-Aprovado'
                       : 'Recusado'}
                   </Button>
                 ))}
               </div>
               <p className="text-[11px] text-muted-foreground">
                 {mockDecision === 'pre_approved'
-                  ? '⚡ Fluxo simplificado: pula renda e cartão atual e já apresenta a oferta.'
-                  : 'Fluxo padrão completo com coleta de renda e cartão atual.'}
+                  ? '⚡ Cliente encontrado na base: fluxo simplificado direto para a oferta.'
+                  : mockDecision === 'approved'
+                  ? '🔍 Cliente não conhecido na base: coleta dados / motor de crédito e aprova.'
+                  : 'ℹ️ Cliente sem oferta disponível no momento.'}
               </p>
             </div>
 
-            <div className="space-y-1.5">
-              <Label className="text-xs font-semibold">Limite Simulado (Aprovado / Pré-Aprovado)</Label>
+            <div className="md:col-span-3 space-y-1.5">
+              <Label className="text-xs font-semibold">Limite Simulado</Label>
               <Input
                 type="number"
                 value={mockLimit}
