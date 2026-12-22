@@ -1386,7 +1386,13 @@ serve(async (req) => {
             newSessionStatus =
               targetStep.id === "closing_lgpd_declined" ? "declined_lgpd" : "completed";
             if ((targetStep as any).complete_status) {
-              const stVal = (targetStep as any).complete_status;
+              const rawSt = (targetStep as any).complete_status;
+              const stVal =
+                rawSt === "auto"
+                  ? contextData.mock_decision === "pre_approved"
+                    ? "pre_approved"
+                    : "approved"
+                  : rawSt;
               contextData.decision_status = stVal;
               leadPatch.decision_status = stVal;
               if (stVal === "approved" || stVal === "pre_approved") {
