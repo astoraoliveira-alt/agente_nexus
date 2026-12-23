@@ -135,6 +135,7 @@ function interpolateTemplate(
     "lead.protocol": leadCtx.protocol_number || "",
     "lead.temp_password": leadCtx.temp_password || "",
     "lead.due_day": leadCtx.due_day || "",
+    "lead.preferred_contact_time": leadCtx.preferred_contact_time || "o horário combinado",
     "lgpd.version": def.lgpd_version || "LGPD-V1",
     "lgpd.text": def.lgpd_text || "",
     "lgpd.accepted_at": leadCtx.lgpd_accepted_at_fmt || "",
@@ -1218,85 +1219,96 @@ serve(async (req) => {
         newPersistedEntries.push({ sender: "user", text: userLabel });
 
         if (!matchedBtn) {
-          const currentPromptText = interpolateTemplate(currentStep.text, merchant, contextData, def);
-          const aiSide = rawText ? await answerSideQuestionWithAI(supabase, rawText, currentStep, merchant, def) : null;
-          const repeatMsg = aiSide
-            ? `${aiSide.answer}\n\nVoltando ao seu pedido:\n\n${currentPromptText}`
-            : `Não entendi essa opção agora 😊 Vamos continuar da etapa atual:\n\n${currentPromptText}`;
-          const promptObj = buildStepPrompt(currentStep, currentPromptText);
-
-          transcript.push({
-            id: crypto.randomUUID(),
-            sender: "bot",
-            text: repeatMsg,
-            timestamp: nowIso,
-            step_id: currentStep.id,
-            prompt: promptObj,
-          });
-          newPersistedEntries.push({ sender: "bot", text: repeatMsg });
-          outboundActions.push(promptToOutboundAction({ ...promptObj, text: repeatMsg }));
-
-          if (session.conversation_id) {
-            await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, newPersistedEntries);
-          }
-
-          await supabase
-            .from("journey_sessions")
-            .update({ transcript, last_interaction_at: nowIso, updated_at: nowIso })
-            .eq("id", session.id);
-
-          return jsonResponse({
-            ok: true,
-            session_id: session.id,
-            status: session.status,
-            current_step: currentStep.id,
-            current_step_label: currentStep.label,
-            journey_version: def.version,
-            messages: transcript,
-            active_prompt: promptObj,
-            outbound_actions: outboundActions,
-            lead_snapshot: existingLead,
-          });
-        }
-
-        const saveKey = matchedBtn.save_as || currentStep.save_as;
-        if (saveKey && matchedBtn.value !== undefined) {
-          contextData[saveKey] = matchedBtn.value;
-          leadPatch[saveKey] = matchedBtn.value;
-        }
-
-        // RN-02: LGPD Opt-in Audit Stamp + Protocol Generation
-        if (currentStep.type === "lgpd_consent") {
-          if (matchedBtn.id === "lgpd_accept") {
-            const hash = await sha256Hex(`${def.lgpd_version}|${def.lgpd_text}`);
-            const brtDate = new Date(nowIso).toLocaleString("pt-BR", {
-              timeZone: "America/Sao_Paulo",
-              day: "2-digit",
-              month: "2-digit",
-              year: "numeric",
-              hour: "2-digit",
-              minute: "2-digit",
-            });
-            const protoCode = `AFZ-${nowIso.slice(0, 10).replace(/-/g, "")}-${Math.floor(1000 + Math.random() * 9000)}`;
-            contextData.lgpd_accepted = true;
-            contextData.lgpd_accepted_at = nowIso;
-            contextData.lgpd_accepted_at_fmt = brtDate;
-            contextData.lgpd_version = def.lgpd_version;
-            contextData.lgpd_text_hash = hash;
-            contextData.protocol_number = protoCode;
-            leadPatch.lgpd_accepted = true;
-            leadPatch.lgpd_accepted_at = nowIso;
-            leadPatch.lgpd_version = def.lgpd_version;
-            leadPatch.lgpd_text_hash = hash;
-            leadPatch.protocol_number = protoCode;
+          // If step accepts free-text input (e.g., preferred contact day/time), save and advance!
+          if ((currentStep as any).accept_free_text_next && rawText) {
+            const freeKey = currentStep.save_as || "preferred_contact_time";
+            contextData[freeKey] = rawText;
+            nextStepId = (currentStep as any).accept_free_text_next;
           } else {
-            contextData.lgpd_accepted = false;
-            leadPatch.lgpd_accepted = false;
-            leadPatch.decision_status = "declined_lgpd";
-          }
-        }
+            const currentPromptText = interpolateTemplate(currentStep.text, merchant, contextData, def);
+            const aiSide = rawText ? await answerSideQuestionWithAI(supabase, rawText, currentStep, merchant, def) : null;
+            const repeatMsg = aiSide
+              ? `${aiSide.answer}\n\nVoltando ao seu pedido:\n\n${currentPromptText}`
+              : `Não entendi essa opção agora 😊 Vamos continuar da etapa atual:\n\n${currentPromptText}`;
+            const promptObj = buildStepPrompt(currentStep, currentPromptText);
 
-        nextStepId = matchedBtn.next;
+            transcript.push({
+              id: crypto.randomUUID(),
+              sender: "bot",
+              text: repeatMsg,
+              timestamp: nowIso,
+              step_id: currentStep.id,
+              prompt: promptObj,
+            });
+            newPersistedEntries.push({ sender: "bot", text: repeatMsg });
+            outboundActions.push(promptToOutboundAction({ ...promptObj, text: repeatMsg }));
+
+            if (session.conversation_id) {
+              await persistProductionMessages(supabase, session.tenant_id, session.conversation_id, newPersistedEntries);
+            }
+
+            await supabase
+              .from("journey_sessions")
+              .update({ transcript, last_interaction_at: nowIso, updated_at: nowIso })
+              .eq("id", session.id);
+
+            return jsonResponse({
+              ok: true,
+              session_id: session.id,
+              status: session.status,
+              current_step: currentStep.id,
+              current_step_label: currentStep.label,
+              journey_version: def.version,
+              messages: transcript,
+              active_prompt: promptObj,
+              outbound_actions: outboundActions,
+              lead_snapshot: existingLead,
+            });
+          }
+        } else {
+          const saveKey = matchedBtn.save_as || currentStep.save_as;
+          if (saveKey && matchedBtn.value !== undefined) {
+            contextData[saveKey] = matchedBtn.value;
+            if (["selected_product", "income_bracket", "has_credit_card", "document_received"].includes(saveKey)) {
+              leadPatch[saveKey] = matchedBtn.value;
+            }
+          }
+
+          // RN-02: LGPD Opt-in Audit Stamp + Protocol Generation
+          if (currentStep.type === "lgpd_consent") {
+            if (matchedBtn.id === "lgpd_accept") {
+              const hash = await sha256Hex(`${def.lgpd_version}|${def.lgpd_text}`);
+              const brtDate = new Date(nowIso).toLocaleString("pt-BR", {
+                timeZone: "America/Sao_Paulo",
+                day: "2-digit",
+                month: "2-digit",
+                year: "numeric",
+                hour: "2-digit",
+                minute: "2-digit",
+              });
+              const protoCode = `AFZ-${nowIso.slice(0, 10).replace(/-/g, "")}-${Math.floor(1000 + Math.random() * 9000)}`;
+              contextData.lgpd_accepted = true;
+              contextData.lgpd_accepted_at = nowIso;
+              contextData.lgpd_accepted_at_fmt = brtDate;
+              contextData.lgpd_version = def.lgpd_version;
+              contextData.lgpd_text_hash = hash;
+              contextData.protocol_number = protoCode;
+              leadPatch.lgpd_accepted = true;
+              leadPatch.lgpd_accepted_at = nowIso;
+              leadPatch.lgpd_version = def.lgpd_version;
+              leadPatch.lgpd_text_hash = hash;
+              leadPatch.protocol_number = protoCode;
+            } else {
+              contextData.lgpd_accepted = false;
+              leadPatch.lgpd_accepted = false;
+              if (matchedBtn.next === "closing_lgpd_declined") {
+                leadPatch.decision_status = "declined_lgpd";
+              }
+            }
+          }
+
+          nextStepId = matchedBtn.next;
+        }
       }
 
       // ─── ADVANCE TO NEXT STEP (including auto-chaining api_call) ───
